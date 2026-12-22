@@ -373,10 +373,13 @@ func TestValidateReviewRefs_EmptySkipped(t *testing.T) {
 
 func TestBuildToolRegistry(t *testing.T) {
 	reg := buildToolRegistry(nil, nil)
-	for _, name := range []string{"file_read", "file_find", "code_search", "code_comment"} {
+	for _, name := range []string{"file_read", "file_find", "code_comment"} {
 		if _, ok := reg.Get(name); !ok {
 			t.Errorf("review tools must include %s", name)
 		}
+	}
+	if _, exists := reg.Get("code_search"); exists {
+		t.Fatal("removed search is still registered")
 	}
 	p, ok := reg.Get(tool.FileReadDiff.Name())
 	if !ok {

@@ -116,7 +116,7 @@ func TestBudgetToolDefinitionEstimation(test *testing.T) {
 		}}}},
 		{name: "multiple tools", tools: []llm.ToolDef{
 			{Type: "function", Function: llm.FunctionDef{Name: "file_read", Description: "Read repository files", Parameters: map[string]any{"type": "object"}}},
-			{Type: "function", Function: llm.FunctionDef{Name: "code_search", Description: "Search repository contents", Parameters: map[string]any{"type": "object"}}},
+			{Type: "function", Function: llm.FunctionDef{Name: "file_find", Description: "Find repository files", Parameters: map[string]any{"type": "object"}}},
 		}},
 	} {
 		test.Run(fixture.name, func(test *testing.T) {

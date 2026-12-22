@@ -4,10 +4,8 @@ sidebar:
   order: 9
 ---
 
-OCR ships with **six built-in tools** the LLM can call during a review.
-This page documents each tool's purpose, input schema, and example
-input/output. The base machine-readable definitions live in
-[`internal/config/toolsconfig/tools.json`](https://github.com/alibaba/open-code-review/blob/main/internal/config/toolsconfig/tools.json).
+Review has five core tools and four built-in ZG tools when a compatible ZG
+backend is available. The schemas live in `internal/config/toolsconfig/tools.json`.
 
 ## Tool availability per phase
 
@@ -33,18 +31,13 @@ The default diff-review selections are:
 | `file_read`      | ✓    | ✓    | Read a slice of a file from the selected comparison side. |
 | `file_read_diff` | ✓    | ✓    | Read another file's diff to confirm a cross-file concern. |
 | `file_find`      | ✓    | ✓    | Locate files by filename keyword.                         |
-| `code_search`    | ✓    | ✓    | Grep across the repo (literal or regex).                  |
+| `find_definition` | ✓    | ✓    | Locate symbol definitions and signatures. |
+| `semantic_search` | ✓    | ✓    | Find code by behavior or intent. |
+| `caller`          | ✓    | ✓    | Find incoming call sites. |
+| `callee`          | ✓    | ✓    | Find calls made by a symbol. |
 
-`task_done` and `code_comment` are intentionally **not** available
-during the plan phase: planning is read-only.
-
-> **Context tools are read-only context, not comment targets.** The
-> `main_task` prompt explicitly forbids commenting on findings in
-> _other_ files. `file_read`, `file_read_diff`, `file_find`, and
-> `code_search` exist so the model can understand the current file's
-> diff better — any issue spotted while gathering that context is
-> ignored by design. Cross-file concerns surface as comments only when
-> they're observable from the **current file's diff**.
+Plan lists context tools for reference. Main can call them to verify issues
+in the current diff. A finding must still be observable in that diff.
 
 Built-in tool definitions ship with OCR and cannot be overridden at runtime.
 Use [review rules](../review-rules/) for project guidance and [MCP](../mcp/)
@@ -54,13 +47,11 @@ if you previously supplied a custom tools file.
 ## Comparison sides
 
 Workspace, commit, and range reviews expose an optional `side` parameter on
-`file_read`, `code_search`, and `file_find`. Omit it, or pass `"new"`, to
-keep the default behavior and output format. Pass `"old"` to read, search,
-or enumerate the previous side of the same comparison:
+`file_read` and `file_find`. Omit it, or pass `"new"`, to
+keep the default behavior and output format. Pass `"old"` to read or enumerate the previous side of the same comparison:
 
 ```json
 {"file_path": "src/foo.go", "start_line": 10, "end_line": 80, "side": "old"}
-{"search_text": "OldAPI", "file_patterns": ["src/"], "side": "old"}
 {"query_name": "foo.go", "side": "old"}
 ```
 
@@ -76,8 +67,7 @@ Review uses the same immutable old and new sides for its diff and source tools. 
 numbers belong to the selected side. For renamed files, use the old path on
 the old side; the tools do not translate names or fall back to another version.
 Deleted files remain accessible on the old side. A root commit's old side
-has no files: reads report a missing file, while searches and enumeration
-return empty results. Unavailable Git objects and Git failures are errors,
+has no files: reads report a missing file, while enumeration returns empty results. Unavailable Git objects and Git failures are errors,
 not evidence of an empty tree.
 Commits at a shallow boundary must be deepened before review, even if their
 parent objects are already available locally, so Git's diff and old-side
@@ -91,7 +81,7 @@ needed. Capture failure stops Review; external MCP tools are not started because
 they cannot be pinned. Workspace review does not need HEAD's parent, so a shallow
 clone with a readable HEAD is supported.
 
-For an oversized untracked addition omitted from the snapshot, `file_read` on the new side and `file_read_diff` report that the file was not captured. `file_find` and `code_search` do not return it, even if the file later shrinks.
+For an oversized untracked addition omitted from the snapshot, `file_read` on the new side and `file_read_diff` report that the file was not captured. `file_find` does not return it, even if the file later shrinks.
 
 Preview and review use the same workspace comparison logic. Staged changes followed
 by unstaged edits are compared using the working-tree content. An empty diff does
@@ -385,87 +375,50 @@ literal string `// The file was not found`.
 
 ### Limits
 
-Returns up to **100** matches; excess is silently truncated. If the
-model needs broader search, it should fall through to `code_search`.
+Returns up to **100** matches. Narrow the filename keyword to see fewer results.
 
-## `code_search`
+## Built-in ZG tools
 
-Full-text search across the repo. Backed by `git grep`, so it
-understands `pathspec` syntax and respects `.gitignore`.
+For Linux amd64, `make build` downloads the pinned ZG package and embeds the
+executable, shared libraries, and local embedding model into `dist/opencodereview`.
+`make build-linux-amd64` uses the same package and writes
+`dist/opencodereview-linux-amd64`. The build verifies the archive checksum,
+the ELF architecture, and the pinned model checksums.
 
-### Schema
+To prepare the Linux package, run `make zg-linux-amd64-bundle` in the ZG
+manylinux amd64 builder with glibc 2.28. Set `ZG_SOURCE` to the pinned ZG
+checkout and `ZG_MODEL_DIR` to the model revision directory. The target
+audits the executable and libraries against the same glibc baseline. Publish
+`zg-linux-amd64.tar.gz` to the public [ZG fork](https://github.com/zhanglei1949/zvec-grep)
+as a release asset under the tag `ocr-zg-<ZG commit>`, using the full commit
+from `scripts/stage-zg.sh`. After validating the package, commit its generated SHA256 to
+`scripts/zg-linux-amd64.sha256`. Default Linux builds require this checked-in
+digest. With the same source and model inputs, `make build` can stage from
+source in the Linux builder or on matching macOS.
 
-```json
-{
-  "name": "code_search",
-  "input": {
-    "search_text": "TODO|FIXME",
-    "file_patterns": ["*.go", ":(exclude)vendor/"],
-    "case_sensitive": false,
-    "use_perl_regexp": true
-  }
-}
-```
+For a commit or range review, the embedded build requires a clean checkout
+at the reviewed head. OCR builds a graph-enabled index in a private directory
+before registering the tools. The embedded ZG process serves MCP on its own
+stdio, without a listener or a background daemon. OCR closes the process and
+removes the directory at the end of the review.
 
-| Field             | Required | Default    | Notes                                                       |
-| ----------------- | -------- | ---------- | ----------------------------------------------------------- |
-| `search_text`     | yes      | —          | Literal string or PCRE pattern (see `use_perl_regexp`).     |
-| `file_patterns`   | no       | whole repo | Array of pathspec entries. Use `:(exclude)pat` to subtract. |
-| `case_sensitive`  | no       | `false`    | —                                                           |
-| `use_perl_regexp` | no       | `false`    | When `true`, `search_text` is treated as a regex.           |
+Set `OCR_ZG_BINARY` to use an external ZG executable or set it to an empty string
+to disable the tools. Scan and builds without the embedded backend can also
+use `zg` on PATH. External backends need a matching, prebuilt index and must
+provide all four tools in the agent MCP toolset. OCR omits ZG tools for a
+captured workspace snapshot.
 
-### Output
+- `find_definition` takes a symbol such as `{"symbol":"Store.get"}` and
+  returns matching source ranges and available signatures without graph edges.
+- `semantic_search` accepts a query such as `{"query":"retry delay after throttling","globs":["src/**"]}`.
+  Set `preview` to `full` to read complete indexed entities.
+- `caller` and `callee` take a symbol and require a graph-enabled index.
+  Missing edges can mean the indexer could not resolve a call.
 
-Results are grouped by file. Each group starts with `File: <path>` and
-`Match lines: <n>`, followed by one `line|content` row per matching line.
-A note appears if a matching line is excerpted. To see another
-part of a long line, search for text there.
-
-```
-File: path/to/example.java
-Match lines: 2
-433|      String name = toolRequest.get().getName();
-438|      logToolRequest(newPath, tool, toolRequest.get());
-
-File: path/to/other.java
-Match lines: 1
-22|      var req = new ToolRequest();
-```
-
-When a search runs but finds no matches, `No matches found` is followed by the
-search mode. In literal mode, the second line also explains how to enable regex
-search. If no search ran (for example, on an empty tree), no mode is reported.
-
-### Pathspec cookbook
-
-| Goal                      | `file_patterns`                                                    |
-| ------------------------- | ------------------------------------------------------------------ |
-| Single file               | `["src/main.go"]`                                                  |
-| All Go files              | `["*.go"]`                                                         |
-| All Go except tests       | `["*.go", ":(exclude)*_test.go"]`                                  |
-| Only one directory        | `["src/api/"]`                                                     |
-| Multiple types, no vendor | `["*.go", "*.ts", ":(exclude)vendor/", ":(exclude)node_modules/"]` |
-
-### Limits
-
-- Literal `search_text` must be a single line of at most **256 UTF-8 bytes**.
-  A line feed (including one in CRLF) or an overlong query is rejected before
-  Git runs. To search for several literals, make a separate call for each.
-- Matching lines of **512 bytes or less** are returned in full. For longer
-  lines, the budget excludes the `line|` prefix. Neither mode splits valid
-  UTF-8 characters or transfers unused bytes from one side to the other.
-  - Literal: the first match gets priority. The remaining bytes are split
-    evenly before and after it (the suffix gets any odd byte). If a
-    case-insensitive match itself exceeds 512 bytes, only its start is shown.
-  - Regex: shows up to 256 bytes before the first match and up to 256 bytes
-    starting at the match. The end of a long match may not be visible.
-- Returns at most **100 matching lines across all files**. If more lines
-  match, the output starts with a note; narrow `file_patterns` to see more.
-- Empty / whitespace-only `search_text` returns `Error: search_text is
-blank` instead of expanding to every line.
-- By default, searches the **captured snapshot** in workspace reviews, or the
-  resolved target ref in range / commit mode (the `FileReader.Ref` is
-  passed as a positional argument to `git grep`).
+All four tools accept ordered repository-relative `globs`. For symbol
+lookups these filter definitions. Search and call lookups accept a `limit`
+from 1 to 50. OCR fixes the repository root and disables search auto-update.
+Use `file_read` for an old-side comparison.
 
 ## Tool execution & errors
 

@@ -70,7 +70,7 @@ func TestComparisonToolsReachModelAndManifest(test *testing.T) {
 		}
 		for _, definition := range body.Tools {
 			name := definition.Function.Name
-			if name == "file_read" || name == "file_find" || name == "code_search" {
+			if name == "file_read" || name == "file_find" {
 				properties := definition.Function.Parameters["properties"].(map[string]any)
 				if _, exists := properties["side"]; !exists {
 					test.Errorf("model did not receive side for %s", name)
@@ -82,7 +82,7 @@ func TestComparisonToolsReachModelAndManifest(test *testing.T) {
 			response = `{"id":"plan","object":"chat.completion","model":"test-model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Inspect the changed file."}}]}`
 		} else if !called {
 			called = true
-			response = `{"id":"read","object":"chat.completion","model":"test-model","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"old-read","type":"function","function":{"name":"file_read","arguments":"{\"file_path\":\"version.go\",\"side\":\"old\"}"}},{"id":"old-search","type":"function","function":{"name":"code_search","arguments":"{\"search_text\":\"old-marker\",\"side\":\"old\"}"}},{"id":"old-find","type":"function","function":{"name":"file_find","arguments":"{\"query_name\":\"version.go\",\"side\":\"old\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
+			response = `{"id":"read","object":"chat.completion","model":"test-model","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"old-read","type":"function","function":{"name":"file_read","arguments":"{\"file_path\":\"version.go\",\"side\":\"old\"}"}},{"id":"old-find","type":"function","function":{"name":"file_find","arguments":"{\"query_name\":\"version.go\",\"side\":\"old\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		if _, err := writer.Write([]byte(response)); err != nil {
@@ -104,7 +104,7 @@ func TestComparisonToolsReachModelAndManifest(test *testing.T) {
 		test.Fatal(err)
 	}
 	mutex.Lock()
-	if len(seen) != 3 {
+	if len(seen) != 2 {
 		test.Errorf("expected all old-side results, got %v", seen)
 	}
 	mutex.Unlock()
@@ -202,7 +202,7 @@ func TestComparisonToolsReachModelAndManifest(test *testing.T) {
 			test.Fatal(err)
 		}
 		mutex.Lock()
-		if len(seen) != 3 {
+		if len(seen) != 2 {
 			test.Errorf("legacy resume did not execute all old-side tools: %v", seen)
 		}
 		mutex.Unlock()
@@ -250,6 +250,7 @@ func TestComparisonToolsReachModelAndManifest(test *testing.T) {
 }
 
 func TestCommandsUseTaskToolBindings(test *testing.T) {
+	test.Setenv("OCR_ZG_BINARY", "")
 	for _, mode := range []string{"review", "scan"} {
 		test.Run(mode, func(test *testing.T) {
 			freshOCRHome(test)
@@ -304,9 +305,9 @@ func TestCommandsUseTaskToolBindings(test *testing.T) {
 			if runError != nil {
 				test.Fatal(runError)
 			}
-			want := []string{"task_done", "code_comment", "code_search", "file_read", "file_read_diff", "file_find"}
+			want := []string{"task_done", "code_comment", "file_read", "file_read_diff", "file_find"}
 			if mode == "scan" {
-				want = []string{"task_done", "code_comment", "code_search", "file_read", "file_find"}
+				want = []string{"task_done", "code_comment", "file_read", "file_find"}
 			}
 			mutex.Lock()
 			defer mutex.Unlock()
@@ -414,7 +415,7 @@ func TestLoadLLMRuntime_Success(t *testing.T) {
 func TestLoadToolDefsFromTaskTemplates(test *testing.T) {
 	reviewTemplate := loadTestTemplate(test)
 	var repeated template.LlmConversation
-	if err := json.Unmarshal([]byte(`{"tools":["file_find","task_done","file_find","file_read","task_done"],"tool_references":["file_find","code_search","file_find"]}`), &repeated); err != nil {
+	if err := json.Unmarshal([]byte(`{"tools":["file_find","task_done","file_find","file_read","task_done"],"tool_references":["file_find","file_read","file_find"]}`), &repeated); err != nil {
 		test.Fatal(err)
 	}
 	scanTemplate, err := template.LoadScanDefault()
@@ -426,15 +427,15 @@ func TestLoadToolDefsFromTaskTemplates(test *testing.T) {
 		selection []string
 		want      []string
 	}{
-		{"review main", reviewTemplate.MainTask.Tools, []string{"task_done", "code_comment", "code_search", "file_read", "file_read_diff", "file_find"}},
-		{"review plan references", reviewTemplate.PlanTask.ToolReferences, []string{"code_search", "file_read", "file_read_diff", "file_find"}},
+		{"review main", reviewTemplate.MainTask.Tools, []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"}},
+		{"review plan references", reviewTemplate.PlanTask.ToolReferences, []string{"find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"}},
 		{"review plan calls", reviewTemplate.PlanTask.Tools, nil},
-		{"scan main", scanTemplate.MainTask.Tools, []string{"task_done", "code_comment", "code_search", "file_read", "file_find"}},
+		{"scan main", scanTemplate.MainTask.Tools, []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_find"}},
 		{"scan plan calls", scanTemplate.PlanTask.Tools, nil},
 		{"scan plan references", scanTemplate.PlanTask.ToolReferences, nil},
 		{"explicit order", []string{"file_find", "task_done"}, []string{"file_find", "task_done"}},
 		{"repeated tools", repeated.Tools, []string{"file_find", "task_done", "file_read"}},
-		{"repeated references", repeated.ToolReferences, []string{"file_find", "code_search"}},
+		{"repeated references", repeated.ToolReferences, []string{"file_find", "file_read"}},
 		{"empty selection", nil, nil},
 	} {
 		test.Run(scenario.name, func(test *testing.T) {

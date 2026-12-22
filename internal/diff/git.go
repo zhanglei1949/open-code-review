@@ -673,8 +673,7 @@ func (p *Provider) runGit(ctx context.Context, args ...string) (string, error) {
 // Stderr carries the diagnosis by construction, since die() writes there, so
 // quoting it alone loses nothing a reader wants and cannot carry diff.
 //
-// Mirrors runGitGrep in internal/tool/code_search.go, cancellation guard
-// included: a killed process reports the signal rather than the reason, and
+// A killed process reports the signal rather than the reason, and
 // the reason is what the caller needs.
 func (p *Provider) runGitSplit(ctx context.Context, args ...string) (string, string, error) {
 	if p.runner != nil {

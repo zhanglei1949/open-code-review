@@ -24,7 +24,7 @@ func withCodeAccessSides(definitions []llm.ToolDef, source string) ([]llm.ToolDe
 	result := append([]llm.ToolDef(nil), definitions...)
 	for index, definition := range result {
 		name := definition.Function.Name
-		if name != "file_read" && name != "file_find" && name != "code_search" {
+		if name != "file_read" && name != "file_find" {
 			continue
 		}
 		updated, err := comparisonDefinition(definition.Function, source)
@@ -66,9 +66,6 @@ func comparisonDefinition(function llm.FunctionDef, source string) (llm.Function
 	description := strings.ReplaceAll(function.Description,
 		"This tool can only read file content from the modified version (after changes) in git diff.",
 		"This tool reads either side of the current comparison.")
-	description = strings.ReplaceAll(description,
-		"This tool searches in the current version of files.",
-		"This tool searches in the selected side of the current comparison.")
 	if source == "snapshot" {
 		description += "\n\nOmit side or use side=new for the captured workspace snapshot, not the live working tree or the index. Use side=old for HEAD frozen at admission, or the empty tree before the first commit. Use the path on the selected side for renames."
 	} else {

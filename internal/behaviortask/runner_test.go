@@ -128,7 +128,7 @@ func TestRunnerSubmissionRepairAndArtifacts(test *testing.T) {
 	var requestKey string
 	client := fakeClient(func(ctx context.Context, request llm.ChatRequest) (*llm.ChatResponse, error) {
 		requests++
-		if len(request.Tools) != 6 {
+		if len(request.Tools) != 5 {
 			test.Fatal("wrong tool set")
 		}
 		if requests == 1 {
@@ -299,8 +299,8 @@ func TestRootAndMissingComparison(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	observation, err := code.execute(context.Background(), "code_search", map[string]any{"search_text": "value", "side": "old"})
-	if err != nil || !strings.Contains(observation.ReturnedContent, "No matches") {
+	observation, err := code.execute(context.Background(), "file_find", map[string]any{"query_name": "main.go", "side": "old"})
+	if err != nil || !strings.Contains(observation.ReturnedContent, "No authorized files") {
 		test.Fatalf("empty tree: %+v, %v", observation, err)
 	}
 	rootRunner := newTestRunner(test, input, nil, nil)

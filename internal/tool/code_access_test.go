@@ -51,20 +51,14 @@ func comparisonProviders(current *FileReader, access *CodeAccess) []Provider {
 	reader.Access = access
 	finder := NewFileFind(current)
 	finder.Access = access
-	search := NewCodeSearch(current)
-	search.Access = access
-	return []Provider{reader, finder, search}
+	return []Provider{reader, finder}
 }
 
 func comparisonArgs(name string) map[string]any {
-	switch name {
-	case "file_read":
+	if name == "file_read" {
 		return map[string]any{"file_path": "version.txt"}
-	case "file_find":
-		return map[string]any{"query_name": ".txt"}
-	default:
-		return map[string]any{"search_text": "marker", "file_patterns": []any{"*.txt"}}
 	}
+	return map[string]any{"query_name": ".txt"}
 }
 
 func TestCodeAccessSides(test *testing.T) {

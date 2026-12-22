@@ -2,7 +2,7 @@
 	build-all dist sha256sum version-info \
 	build-linux-amd64 build-linux-arm64 build-darwin-amd64 build-darwin-arm64 \
 	build-windows-amd64 build-windows-arm64 \
-	license-check license-add english-check
+	license-check license-add english-check zg-linux-amd64-bundle
 
 BINARY_NAME := opencodereview
 GO          := go
@@ -29,9 +29,22 @@ define BUILD_PLATFORM
 		./cmd/opencodereview
 endef
 
+define BUILD_OCR
+	@set -eu; \
+	$(1) \
+	goos="$$($(GO) env GOOS)"; \
+	goarch="$$($(GO) env GOARCH)"; \
+	set --; \
+	if [ "$$goos/$$goarch" = linux/amd64 ] || [ -n "$(strip $(ZG_SOURCE)$(ZG_MODEL_DIR))" ]; then \
+		bash scripts/stage-zg.sh "$(ZG_SOURCE)" "$(ZG_MODEL_DIR)" "$$goos" "$$goarch"; \
+		set -- -tags zg_embedded; \
+	fi; \
+	$(GO) build "$$@" -ldflags "$(2)" -o "$(3)" ./cmd/opencodereview
+endef
+
 # ── Development targets ──────────────────────────────────────────────────────
 build:
-	$(GO) build -ldflags "$(LD_FLAGS)" -o $(DIST_DIR)/$(BINARY_NAME)$(EXE) ./cmd/opencodereview
+	$(call BUILD_OCR,,$(LD_FLAGS),$(DIST_DIR)/$(BINARY_NAME)$(EXE))
 
 # No node_modules filter is needed for the docs site: pages/go.mod puts it in a
 # module of its own, so `go list ./...` skips that subtree entirely -- see that
@@ -88,7 +101,10 @@ license-add:
 
 # ── Cross-platform targets ───────────────────────────────────────────────────
 build-linux-amd64:
-	$(call BUILD_PLATFORM,linux,amd64)
+	$(call BUILD_OCR,export GOOS=linux GOARCH=amd64 CGO_ENABLED=0;,$(RELEASE_LD_FLAGS),$(DIST_DIR)/$(BINARY_NAME)-linux-amd64)
+
+zg-linux-amd64-bundle:
+	@bash scripts/stage-zg.sh "$(ZG_SOURCE)" "$(ZG_MODEL_DIR)" linux amd64 "$(DIST_DIR)/zg-linux-amd64.tar.gz"
 
 build-linux-arm64:
 	$(call BUILD_PLATFORM,linux,arm64)

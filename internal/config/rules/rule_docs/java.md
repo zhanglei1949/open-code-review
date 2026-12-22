@@ -1,5 +1,5 @@
 #### Obvious Typos or Spelling Errors
-- Spelling errors in variable names, method names, or class names at their declaration sites (confirm by searching for naming conventions of similar identifiers using `code_search`)
+- Spelling errors in variable names, method names, or class names at their declaration sites (confirm by searching for naming conventions of similar identifiers using available context tools)
 - Strings in log messages or exception messages containing spelling errors that affect readability
 - Do not report spelling errors at reference sites, as these are typically determined by the declaration
 
@@ -16,11 +16,11 @@
 - Use of return/break/continue where exiting is not intended
 - Missing break statements in switch cases causing unintended fall-through
 - Intentional fall-through lacking explanatory comments
-- Code patterns that may cause NPE (confirm risk by inspecting the data source call chain using `file_read` and `code_search`)
+- Code patterns that may cause NPE (confirm risk by inspecting the data source call chain using `file_read` and available context tools)
 - Missing parentheses in logical expressions that may cause execution order to differ from intent
 
 #### Severe Performance Issues
-- Database queries executed inside loops (use `code_search` to confirm whether the method call involves database operations)
+- Database queries executed inside loops (use available context tools to confirm whether the method call involves database operations)
 - N+1 query problems (suggest batch query optimizations)
 - Processing large datasets without pagination (use `file_read` to understand data scale and processing context)
 - Inefficient algorithm implementations in nested loops (O(n^2) or higher complexity where a more optimal solution exists)
@@ -34,7 +34,7 @@ Only flag thread safety issues in the following cases:
 
 Do not report in the following cases:
 - **Local variables within methods**: These are inherently thread-safe, as each thread has its own copy
-- **Single-threaded context usage**: No evidence of multi-threaded invocation (confirm by searching for relevant call contexts using `code_search`)
+- **Single-threaded context usage**: No evidence of multi-threaded invocation (confirm by searching for relevant call contexts using available context tools)
 - **Read-only operations**: Even with non-thread-safe data structures, if only read operations are performed
 - **Immutable objects**: References to final fields pointing to immutable objects
 - **Proper synchronization already in place**: Code already uses synchronized, Lock, atomic classes, or other correct synchronization mechanisms

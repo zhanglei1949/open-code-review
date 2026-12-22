@@ -13,7 +13,7 @@ func TestConversationToolBindings(test *testing.T) {
 	manifest := manifestConversation{
 		Messages:       []manifestMessage{{Role: "user", PromptFile: "main_task_user.md"}},
 		Tools:          []string{"file_find", "file_read"},
-		ToolReferences: []string{"code_search"},
+		ToolReferences: []string{"semantic_search"},
 	}
 	conversation, err := resolveConversation(manifest)
 	if err != nil {

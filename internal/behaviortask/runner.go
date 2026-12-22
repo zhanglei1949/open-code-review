@@ -372,9 +372,6 @@ func (runner *Runner) dispatch(ctx context.Context, name, raw string) (llmloop.T
 			return llmloop.ToolOutcome{}, fmt.Errorf("unknown tool argument %q", key)
 		}
 	}
-	if pattern, ok := args["file_patterns"].(string); name == "code_search" && ok {
-		args["file_patterns"] = []any{pattern}
-	}
 	if name == "file_read" {
 		for _, field := range []string{"start_line", "end_line"} {
 			if args[field] == nil {

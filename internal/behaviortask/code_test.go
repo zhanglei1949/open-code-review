@@ -32,10 +32,6 @@ func TestCodeScopeAndObservationLocations(test *testing.T) {
 		{"file_read", `{"file_path":".env"}`, "unavailable", "SECRET", 0},
 		{"file_read", `{"file_path":"excluded.go"}`, "unavailable", "EXCLUDED", 0},
 		{"file_read", `{"file_path":"../main.go"}`, "unavailable", "old value", 0},
-		{"code_search", `{"search_text":"old value","side":"old"}`, "old value", "SECRET", 2},
-		{"code_search", `{"search_text":"old value","file_patterns":[":(exclude)main.go"]}`, "old value", "EXCLUDED", 1},
-		{"code_search", `{"search_text":"SECRET","file_patterns":[".env"]}`, "No matches", "SECRET old", 0},
-		{"code_search", `{"search_text":"not-matched-anywhere"}`, "No matches", "", 0},
 		{"file_find", `{"query_name":"env"}`, "No authorized files", ".env", 0},
 		{"file_find", `{"query_name":"consumer","side":"old"}`, "consumer.go", "", 0},
 		{"file_read_diff", `{"path_array":["deleted.go"]}`, "deleted workflow", "SECRET", 1},
@@ -137,7 +133,6 @@ func TestTruncationAndObservationRanges(test *testing.T) {
 	runner := newTestRunner(test, input, nil, nil)
 	for _, call := range []struct{ name, args string }{
 		{"file_read", `{"file_path":"large.go"}`},
-		{"code_search", `{"search_text":"needle","file_patterns":["large.go"]}`},
 		{"file_find", `{"query_name":"listed-"}`},
 	} {
 		outcome, err := runner.dispatch(context.Background(), call.name, call.args)

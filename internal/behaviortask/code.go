@@ -142,7 +142,6 @@ func prepareCodeTools(ctx context.Context, input Input) (*codeTools, error) {
 		result.scope = append(result.scope, entry)
 	}
 	result.registry.Register(&tool.FileReadProvider{Access: access})
-	result.registry.Register(&tool.CodeSearchProvider{Access: access})
 	patches := tool.NewFileReadDiff(tool.NewDiffMap(diffMap))
 	patches.Omitted = result.omitted
 	result.registry.Register(patches)
@@ -224,14 +223,7 @@ func (code *codeTools) execute(ctx context.Context, name string, args map[string
 	if !ok {
 		return observation, fmt.Errorf("tool is unavailable")
 	}
-	var content string
-	var err error
-	var hasExcerpts bool
-	if name == "code_search" {
-		content, hasExcerpts, err = code.search(ctx, provider, args, side)
-	} else {
-		content, err = provider.Execute(ctx, args)
-	}
+	content, err := provider.Execute(ctx, args)
 	if errors.Is(err, gitcmd.ErrAnalysisGitRead) {
 		return observation, gitcmd.ErrAnalysisGitRead
 	}
@@ -249,22 +241,11 @@ func (code *codeTools) execute(ctx context.Context, name string, args map[string
 	if name == "file_read" {
 		headers := strings.SplitN(stripSide(content), "\n", 4)
 		observation.Truncated = len(headers) > 1 && headers[1] == "IS_TRUNCATED: true"
-	} else if name == "code_search" {
-		observation.Truncated = strings.HasPrefix(stripSide(content), "Note: Showing the first ")
-	}
-	if observation.Truncated {
-		observation.Continuation = "Narrow the line range or file_patterns and read again."
-	}
-	if hasExcerpts {
-		observation.Truncated = true
-		observation.Continuation = strings.TrimSpace(observation.Continuation + " " + tool.SearchExcerptHint)
-	}
-	if name == "file_read" || name == "code_search" {
+		if observation.Truncated {
+			observation.Continuation = "Narrow the line range and read again."
+		}
 		filePath, _ := args["file_path"].(string)
 		for line := range strings.SplitSeq(stripSide(content), "\n") {
-			if name == "code_search" && strings.HasPrefix(line, "File: ") {
-				filePath = strings.TrimPrefix(line, "File: ")
-			}
 			match := numberedLine.FindStringSubmatch(line)
 			if match == nil || !code.allowed[side][filePath] {
 				continue

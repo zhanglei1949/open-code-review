@@ -9,12 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-func TestSearchDeniedPathsNeverReturned(test *testing.T) {
+func TestDeniedPathsNeverReturned(test *testing.T) {
 	input := fixture(test)
 	for _, name := range []string{`private\credentials`, "main.go:1:private", "private\ncredentials"} {
 		if err := os.WriteFile(filepath.Join(input.RepoDir, name), []byte("scope needle PRIVATE_SENTINEL\n"), 0600); err != nil {
@@ -38,7 +37,7 @@ func TestSearchDeniedPathsNeverReturned(test *testing.T) {
 				current.Resolution.ResolvedBase = base
 				current.Resolution.ResolvedHead = head
 				runner := newTestRunner(test, current, nil, nil)
-				result, err := runner.dispatch(test.Context(), "code_search", fmt.Sprintf(`{"search_text":"scope needle","side":%q}`, side))
+				result, err := runner.dispatch(test.Context(), "file_read", fmt.Sprintf(`{"file_path":"public.go","side":%q}`, side))
 				if err != nil {
 					test.Fatal(err)
 				}
@@ -48,7 +47,7 @@ func TestSearchDeniedPathsNeverReturned(test *testing.T) {
 				}
 				for _, content := range []string{result.Content, string(persisted)} {
 					if strings.Contains(content, "PRIVATE_SENTINEL") || !strings.Contains(content, "PUBLIC_SENTINEL") {
-						test.Fatalf("incorrect authorized search result: %s", content)
+						test.Fatalf("incorrect authorized read result: %s", content)
 					}
 				}
 				var observation Observation
@@ -92,39 +91,22 @@ func TestLargeDeniedInventory(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	for _, patterns := range [][]any{nil, {"main.go"}, {"vendor/"}} {
-		observation, err := code.execute(test.Context(), "code_search", map[string]any{"search_text": "change", "file_patterns": patterns})
-		if err != nil || strings.Contains(observation.ReturnedContent, "vendor/") {
-			test.Fatalf("scoped search: %+v %v", observation, err)
-		}
-		if len(patterns) == 0 || patterns[0] == "main.go" {
-			if !strings.Contains(observation.ReturnedContent, "one source change") {
-				test.Fatalf("source match missing: %+v", observation)
-			}
-		}
+	observation, err := code.execute(test.Context(), "file_find", map[string]any{"query_name": ".go"})
+	if err != nil || strings.Contains(observation.ReturnedContent, "vendor/") || !strings.Contains(observation.ReturnedContent, "main.go") {
+		test.Fatalf("scope: %+v %v", observation, err)
 	}
 }
 
-func TestLiteralPathBatches(test *testing.T) {
-	groups := [][]string{{"first.go"}, {"old.go", "new.go"}, {strings.Repeat("x", scopedPathBytes-40)}}
-	batches, err := literalPathBatches(groups)
-	if err != nil || len(batches) != 2 || !slices.Equal(batches[0], []string{":(top,literal)first.go", ":(top,literal)old.go", ":(top,literal)new.go"}) {
-		test.Fatalf("path batches: %+v %v", batches, err)
-	}
-	for _, batch := range batches {
-		if len(strings.Join(batch, "\x00"))+1 > scopedPathBytes {
-			test.Fatal("oversized path batch")
-		}
-	}
-	if _, err := literalPathBatches([][]string{{strings.Repeat("x", scopedPathBytes)}}); err == nil {
+func TestPathBatchBoundaries(test *testing.T) {
+	if _, err := pathBatches([][]string{{strings.Repeat("x", scopedPathBytes)}}, exactFilePathspec); err == nil {
 		test.Fatal("oversized group accepted")
 	}
-	if batches, err := literalPathBatches(nil); err != nil || len(batches) != 0 {
+	if batches, err := pathBatches(nil, exactFilePathspec); err != nil || len(batches) != 0 {
 		test.Fatalf("empty scope broadened: %+v %v", batches, err)
 	}
 }
 
-func TestScopedSearchBatchesAndPatterns(test *testing.T) {
+func TestScopedDiffBatches(test *testing.T) {
 	input := fixture(test)
 	paths := make([]string, 480)
 	for index := range paths {
@@ -143,31 +125,5 @@ func TestScopedSearchBatchesAndPatterns(test *testing.T) {
 	prepared, err := PrepareInput(test.Context(), input)
 	if err != nil || len(prepared.Diffs) != len(paths)+3 {
 		test.Fatalf("batched diff preparation: %d %v", len(prepared.Diffs), err)
-	}
-	code, err := prepareCodeTools(test.Context(), prepared)
-	if err != nil {
-		test.Fatal(err)
-	}
-	for _, fixture := range []struct {
-		patterns  []any
-		count     int
-		truncated bool
-	}{
-		{nil, 100, true},
-		{[]any{"source-00*"}, 3, false},
-		{[]any{"source-[0123]*"}, 100, false},
-		{[]any{"source-00*", ":(exclude)" + paths[0]}, 2, false},
-		{[]any{paths[len(paths)-4]}, 1, false},
-		{[]any{"missing/"}, 0, false},
-	} {
-		observation, err := code.execute(test.Context(), "code_search", map[string]any{"search_text": "batch needle", "file_patterns": fixture.patterns})
-		if err != nil || len(observation.Locations) != fixture.count || observation.Truncated != fixture.truncated {
-			test.Fatalf("patterns %v: matches=%d truncated=%t error=%v", fixture.patterns, len(observation.Locations), observation.Truncated, err)
-		}
-	}
-	for _, patterns := range [][]any{{"../escape"}, {strings.Repeat("x", scopedPathBytes+1)}, {":(invalid-magic)"}} {
-		if _, err := code.execute(test.Context(), "code_search", map[string]any{"search_text": "needle", "file_patterns": patterns}); err == nil {
-			test.Fatalf("invalid patterns accepted: %v", patterns)
-		}
 	}
 }

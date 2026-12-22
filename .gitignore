@@ -5,6 +5,7 @@
 *.iws
 
 dist/
+/cmd/opencodereview/zg-payload*/
 npm/*/bin/
 coverage.out
 coverage.html

@@ -239,12 +239,21 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
 
 	var mcpClients []*mcp.Client
 	if snapshot == nil {
+		closeZG, err := startZG(ctx, codeTools.reader, tools)
+		if err != nil {
+			return fmt.Errorf("initialize built-in ZG tools: %w", err)
+		}
+		if closeZG != nil {
+			defer closeZG()
+		}
 		mcpClients = initMCPClients(ctx, rt.AppCfg, tools, cc.RepoDir, Version)
 	} else if rt.AppCfg != nil && len(rt.AppCfg.MCPServers) != 0 {
 		fmt.Fprintln(os.Stderr, "[ocr] MCP tools are unavailable for workspace snapshots: their reads cannot be pinned to the captured revision.")
 	}
 	defer closeReviewMCPClients(mcpClients)
 
+	mainToolDefs = mcp.AvailableZGTools(mainToolDefs, tools)
+	planToolDefs = mcp.AvailableZGTools(planToolDefs, tools)
 	mcpToolDefs := mcp.CollectToolDefs(mcpClients, tools)
 	planToolDefs = append(planToolDefs, mcpToolDefs...)
 	mainToolDefs = append(mainToolDefs, mcpToolDefs...)
@@ -742,12 +751,9 @@ func buildToolRegistryWithCodeAccess(collector *tool.CommentCollector, fr *tool.
 	reader.Access = access
 	finder := tool.NewFileFind(fr)
 	finder.Access = access
-	search := tool.NewCodeSearch(fr)
-	search.Access = access
 	reg.Register(reader)
 	reg.Register(finder)
 	reg.Register(tool.NewFileReadDiff(tool.DiffMap{}))
-	reg.Register(search)
 	reg.Register(&tool.CodeCommentProvider{Collector: collector})
 	return reg
 }

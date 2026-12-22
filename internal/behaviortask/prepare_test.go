@@ -104,14 +104,6 @@ func TestPartialCloneObjectReads(test *testing.T) {
 			if obs, err := read("old", "main.go"); err != nil || !strings.Contains(obs.ReturnedContent, "new value") {
 				test.Fatalf("already-local blob: %+v, %v", obs, err)
 			}
-			if scenario == "disabled" {
-				obs, err := code.execute(test.Context(), "code_search", map[string]any{
-					"side": "old", "search_text": "value", "file_patterns": []any{"main.go", "renamed.go"},
-				})
-				if !errors.Is(err, wantErr) || obs.ReturnedContent != "" {
-					test.Fatalf("partial grep result: %+v, %v", obs, err)
-				}
-			}
 			for _, side := range []string{"old", "new"} {
 				if obs, err := read(side, "excluded.go"); err == nil || obs.ErrorClass != "unavailable" {
 					test.Fatalf("excluded file: %+v, %v", obs, err)
@@ -128,30 +120,6 @@ func TestPartialCloneObjectReads(test *testing.T) {
 				test.Fatalf("populated worktree: %v, %v", entries, err)
 			}
 		})
-	}
-}
-
-func TestAnalysisGrepMissWithTransportNotice(test *testing.T) {
-	input := fixture(test)
-	source := input.RepoDir
-	blob := git(test, source, "rev-parse", "HEAD:main.go")
-	git(test, source, "config", "uploadpack.allowFilter", "true")
-	input.RepoDir = filepath.Join(test.TempDir(), "partial")
-	git(test, source, "clone", "--quiet", "--no-local", "--no-checkout", "--filter=blob:none", source, input.RepoDir)
-	git(test, input.RepoDir, "config", "remote.origin.uploadpack", "printf 'fixture transport notice\\n' >&2; exec git-upload-pack")
-	code, err := prepareCodeTools(test.Context(), input)
-	if err != nil {
-		test.Fatal(err)
-	}
-	for _, cold := range []bool{true, false} {
-		objects := strings.Fields(git(test, input.RepoDir, "rev-list", "--objects", "--missing=print", "HEAD"))
-		if slices.Contains(objects, "?"+blob) != cold {
-			test.Fatalf("expected cold=%t for search target", cold)
-		}
-		obs, err := code.execute(test.Context(), "code_search", map[string]any{"search_text": "absent-needle", "file_patterns": []any{"main.go"}})
-		if err != nil || obs.ReturnedContent != tool.CodeSearchNoMatches(false) || len(obs.Locations) != 0 {
-			test.Fatalf("cold=%t: %+v, %v", cold, obs, err)
-		}
 	}
 }
 
@@ -560,10 +528,7 @@ func TestTrackedCredentialScopes(test *testing.T) {
 				test.Fatalf("%s side allowed a credential path", side)
 			}
 		}
-		found, err := code.execute(test.Context(), "code_search", map[string]any{"side": side, "search_text": marker})
-		if err != nil || !strings.Contains(found.ReturnedContent, "No matches found") || strings.Contains(found.ReturnedContent, marker) {
-			test.Fatalf("%s search: %+v %v", side, found, err)
-		}
+
 	}
 }
 

@@ -94,36 +94,148 @@
     }
   },
   {
-    "name": "code_search",
+    "name": "find_definition",
     "definition": {
-      "name": "code_search",
-      "description": "Use this tool to search for specific text within files. Supports searching in specific files, directories, or across the entire codebase with flexible file pattern filtering.\n\n**Example output:**\nSearch results for 'toolRequest' (case-insensitive):\nFile: path/to/example.java\n433|      String name = toolRequest.get().getName();\n438|      logToolRequest(newPath, tool, toolRequest.get());\n\n**Search examples (values of search_text):**\n- Literal text (default): use 'FS(' to find that exact text. Do not escape the parenthesis.\n- Regex (use_perl_regexp: true): use 'FS\\(|func FS' to find either 'FS(' or 'func FS'. Escape literal parentheses, not the alternation operator.\n- Regex: use 'class.*extends.*BaseModel' to find classes that extend BaseModel.\n\n**File patterns examples:**\n- Single file: ['src/main.go']\n- Multiple files: ['src/main.go', 'lib/utils.js']\n- All Go files: ['*.go']\n- Exclude test files: [':(exclude)*_test.go']\n- Only in src directory: ['src/']\n- Multiple patterns: ['*.go', ':(exclude)vendor/']\n\n**Limitations:**\n- If more than 100 matches are found, only the first 100 results will be returned.\n- Empty search terms will return no results.\n- This tool searches in the current version of files.",
+      "name": "find_definition",
+      "description": "Find exact symbol definitions in the indexed checkout. Returns paths, line ranges and available signatures. Use file_read to inspect the body.",
       "parameters": {
         "type": "object",
         "properties": {
-          "search_text": {
+          "symbol": {
             "type": "string",
-            "description": "The text string or regular expression pattern to search for."
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Exact name, Class::method, Class.method, or ::name for a top-level definition."
           },
-          "file_patterns": {
+          "globs": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
-            "description": "Array of patterns to include/exclude files in the search. Supports Git pathspec syntax for including and excluding files. If omitted, searches the entire codebase."
-          },
-          "case_sensitive": {
-            "type": "boolean",
-            "description": "Whether the search should be case-sensitive. Defaults to false (case-insensitive)."
-          },
-          "use_perl_regexp": {
-            "type": "boolean",
-            "description": "If true, treats search_text as a Perl-compatible regular expression pattern instead of literal text. Defaults to false."
+            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
           }
         },
         "required": [
-          "search_text"
-        ]
+          "symbol"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "name": "semantic_search",
+    "definition": {
+      "name": "semantic_search",
+      "description": "Search the indexed checkout by behavior or intent when the symbol or location is unknown. Include known identifiers in the query. Returns ranked source snippets.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "Describe the behavior to locate."
+          },
+          "globs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum results."
+          },
+          "preview": {
+            "type": "string",
+            "enum": [
+              "short",
+              "full"
+            ],
+            "description": "Use full to read each complete indexed entity."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "name": "caller",
+    "definition": {
+      "name": "caller",
+      "description": "Find incoming calls to a known symbol in the indexed checkout. Returns callers and call sites. Unresolved calls can be missing.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Exact name, Class::method, Class.method, or ::name for a top-level definition."
+          },
+          "globs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum call sites per definition."
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "name": "callee",
+    "definition": {
+      "name": "callee",
+      "description": "Find outgoing calls made by a known symbol in the indexed checkout. Returns callees and call sites. Unresolved calls can be missing.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Exact name, Class::method, Class.method, or ::name for a top-level definition."
+          },
+          "globs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum call sites per definition."
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "additionalProperties": false
       }
     }
   },

@@ -162,6 +162,36 @@ func (code *codeTools) allowSimilarityCheck(changes []model.Diff, patterns diff.
 	return additions && deletions && visibleCandidate
 }
 
+const scopedPathBytes = 16 * 1024
+
+func pathBatches(groups [][]string, pathspec func(string) string) ([][]string, error) {
+	var batches [][]string
+	var batch []string
+	batchBytes := 0
+	for _, group := range groups {
+		var patterns []string
+		groupBytes := 0
+		for _, filePath := range group {
+			pattern := pathspec(filePath)
+			patterns = append(patterns, pattern)
+			groupBytes += len(pattern) + 1
+		}
+		if groupBytes > scopedPathBytes {
+			return nil, fmt.Errorf("analysis path group exceeds the safe Git argument limit")
+		}
+		if batchBytes+groupBytes > scopedPathBytes {
+			batches = append(batches, batch)
+			batch, batchBytes = nil, 0
+		}
+		batch = append(batch, patterns...)
+		batchBytes += groupBytes
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches, nil
+}
+
 func exactFilePathspec(name string) string {
 	_, lastSize := utf8.DecodeLastRuneInString(name)
 	var spec strings.Builder

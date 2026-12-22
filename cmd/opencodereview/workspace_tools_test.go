@@ -150,12 +150,10 @@ func TestWorkspaceAnalysisUsesOneSnapshot(test *testing.T) {
 					call("omitted-patch", "file_read_diff", `{"path_array":["version-large.go"]}`)
 					call("old", "file_read", `{"file_path":"version.go","side":"old"}`)
 					call("patch", "file_read_diff", `{"path_array":["version.go"]}`)
-					call("search", "code_search", `{"search_text":"Value"}`)
 					call("find", "file_find", `{"query_name":"version"}`)
 					if task == "analysis" {
 						call("denied", "file_read", `{"file_path":".env"}`)
 						call("denied-patch", "file_read_diff", `{"path_array":[".env"]}`)
-						call("denied-search", "code_search", `{"search_text":"DENIED_WORKSPACE_BYTES"}`)
 					}
 				} else if task == "analysis" {
 					call("done", "submit_analysis", `{"markdown":"Checked the workspace fixture."}`)
@@ -251,7 +249,7 @@ func TestWorkspaceAnalysisUsesOneSnapshot(test *testing.T) {
 						test.Errorf("%s/%s: %q", task, id, content)
 					}
 				}
-				for _, id := range []string{"read", "patch", "search"} {
+				for _, id := range []string{"read", "patch"} {
 					content := seen[task+id]
 					if !strings.Contains(content, "Value = 3") || strings.Contains(content, "Value = 4") || strings.Contains(content, "Value = 2") {
 						test.Errorf("%s/%s: %q", task, id, content)
@@ -261,7 +259,7 @@ func TestWorkspaceAnalysisUsesOneSnapshot(test *testing.T) {
 					test.Errorf("wrong old side for %s: %v", task, seen)
 				}
 			}
-			for _, id := range []string{"denied", "denied-patch", "denied-search"} {
+			for _, id := range []string{"denied", "denied-patch"} {
 				if content := seen["analysis"+id]; content == "" || strings.Contains(content, "DENIED_WORKSPACE_BYTES") {
 					test.Errorf("unauthorized tool %s: %q", id, content)
 				}
@@ -618,7 +616,7 @@ func TestStandaloneWorkspaceMutation(t *testing.T) {
 							t.Error(err)
 						}
 					}
-					sendWorkspaceToolCalls(t, w, workspaceToolCall("read", "file_read", `{"file_path":"version.go"}`), workspaceToolCall("patch", "file_read_diff", `{"path_array":["version.go"]}`), workspaceToolCall("search", "code_search", `{"search_text":"const Value"}`), workspaceToolCall("find", "file_find", `{"query_name":"version"}`))
+					sendWorkspaceToolCalls(t, w, workspaceToolCall("read", "file_read", `{"file_path":"version.go"}`), workspaceToolCall("patch", "file_read_diff", `{"path_array":["version.go"]}`), workspaceToolCall("find", "file_find", `{"query_name":"version"}`))
 				case 2:
 					seen := map[string]string{}
 					for _, message := range body.Messages {
@@ -626,7 +624,7 @@ func TestStandaloneWorkspaceMutation(t *testing.T) {
 							seen[message.ToolCallID] = message.ExtractText()
 						}
 					}
-					for _, id := range []string{"read", "patch", "search"} {
+					for _, id := range []string{"read", "patch"} {
 						if !strings.Contains(seen[id], value) {
 							t.Errorf("%s: %q, want %q", id, seen[id], value)
 						}
@@ -701,7 +699,7 @@ func TestWorkspaceToolsReachModelAndManifest(test *testing.T) {
 				}
 				for _, definition := range body.Tools {
 					switch definition.Function.Name {
-					case "file_read", "code_search", "file_find":
+					case "file_read", "file_find":
 						if !strings.Contains(definition.Function.Description, "captured workspace snapshot") || definition.Function.Parameters["properties"].(map[string]any)["side"] == nil {
 							test.Errorf("model received wrong workspace schema: %s", definition.Function.Name)
 						}
@@ -716,10 +714,8 @@ func TestWorkspaceToolsReachModelAndManifest(test *testing.T) {
 						called = true
 						calls = []llm.ToolCall{
 							{ID: "old-read", Type: "function", Function: llm.FunctionCall{Name: "file_read", Arguments: `{"file_path":"version.go","side":"old"}`}},
-							{ID: "old-search", Type: "function", Function: llm.FunctionCall{Name: "code_search", Arguments: `{"search_text":"Value","side":"old"}`}},
 							{ID: "old-find", Type: "function", Function: llm.FunctionCall{Name: "file_find", Arguments: `{"query_name":"version.go","side":"old"}`}},
 							{ID: "new-read", Type: "function", Function: llm.FunctionCall{Name: "file_read", Arguments: `{"file_path":"version.go"}`}},
-							{ID: "literal-miss", Type: "function", Function: llm.FunctionCall{Name: "code_search", Arguments: `{"search_text":"Value|Missing","file_patterns":["version.go"]}`}},
 						}
 					}
 					message["tool_calls"] = calls
@@ -748,7 +744,7 @@ func TestWorkspaceToolsReachModelAndManifest(test *testing.T) {
 				test.Fatal(err)
 			}
 			mutex.Lock()
-			for _, name := range []string{"old-read", "old-search", "old-find"} {
+			for _, name := range []string{"old-read", "old-find"} {
 				if !strings.Contains(seen[name], prefix) {
 					test.Errorf("%s lost the old source: %q", name, seen[name])
 				}
@@ -756,11 +752,7 @@ func TestWorkspaceToolsReachModelAndManifest(test *testing.T) {
 			if !strings.Contains(seen["new-read"], "Value = 3") {
 				test.Errorf("new tool read staged content: %q", seen["new-read"])
 			}
-			const wantLiteralMiss = "No matches found\nSearch mode: literal. If you intended a regex search, set use_perl_regexp: true."
-			if got := seen["literal-miss"]; got != wantLiteralMiss {
-				test.Errorf("literal search miss sent to model: got %q, want %q", got, wantLiteralMiss)
-			}
-			if !unborn && (!strings.Contains(seen["old-read"], "Value = 1") || !strings.Contains(seen["old-search"], "Value = 1") || !strings.Contains(seen["old-find"], "version.go")) {
+			if !unborn && (!strings.Contains(seen["old-read"], "Value = 1") || !strings.Contains(seen["old-find"], "version.go")) {
 				test.Errorf("old tools did not use HEAD: %v", seen)
 			}
 			mutex.Unlock()

@@ -14,6 +14,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
+	"github.com/alibaba/open-code-review/internal/mcp"
 	"github.com/alibaba/open-code-review/internal/reviewtask"
 	"github.com/alibaba/open-code-review/internal/scan"
 	"github.com/alibaba/open-code-review/internal/session"
@@ -201,6 +202,15 @@ func executeScanContext(ctx context.Context, opts scanOptions) (retErr error) {
 		Runner:  cc.GitRunner,
 	}
 	tools := buildToolRegistry(rt.Collector, fileReader)
+
+	closeZG, err := startZG(ctx, fileReader, tools)
+	if err != nil {
+		return fmt.Errorf("initialize built-in ZG tools: %w", err)
+	}
+	if closeZG != nil {
+		defer closeZG()
+	}
+	scanToolDefs = mcp.AvailableZGTools(scanToolDefs, tools)
 
 	ag := scan.NewAgent(scan.Args{
 		RepoDir:               cc.RepoDir,

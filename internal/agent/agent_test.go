@@ -29,7 +29,7 @@ func TestComparisonPlanningReferences(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	base, err := toolsconfig.Resolve(entries, []string{"code_search", "file_read", "file_read_diff", "file_find"})
+	base, err := toolsconfig.Resolve(entries, []string{"find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"})
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestComparisonPlanningReferences(test *testing.T) {
 		test.Fatal(err)
 	}
 	text := formatToolDefs(derived)
-	if strings.Count(text, "  - side:") != 3 || strings.Contains(text, "side: The side of the current comparison to access. Defaults to new. Paths and line numbers belong to the selected side. (required)") {
+	if strings.Count(text, "  - side:") != 2 || strings.Contains(text, "side: The side of the current comparison to access. Defaults to new. Paths and line numbers belong to the selected side. (required)") {
 		test.Fatalf("incorrect planning parameters: %s", text)
 	}
 	if strings.Contains(before, "  - side:") || formatToolDefs(base) != before {
