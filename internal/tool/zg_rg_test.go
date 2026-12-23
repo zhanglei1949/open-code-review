@@ -5,6 +5,7 @@ package tool
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +31,35 @@ func TestZGSearchCommands(t *testing.T) {
 		want := append([]string{"--rg", "--no-config"}, tc.args...)
 		if err != nil || limit != tc.limit || !slices.Equal(args, want) {
 			t.Errorf("%q: %v, limit=%d, err=%v", tc.command, args, limit, err)
+		}
+	}
+}
+
+func TestZGRGDiagnostic(t *testing.T) {
+	for _, tc := range []struct{ command, diagnostic, hint string }{
+		{"rg -- x -A 3", "rg: checking -A: No such file or directory (os error 2)", "before --"},
+		{"rg -- x --glob '*.go'", "rg: No such file or directory in the comparison base: --glob. Use -g for globs.", "before --"},
+		{"rg x src/*.go", "rg: checking src/*.go: No such file or directory (os error 2)", "Pass globs with -g"},
+		{"rg x missing.go", "rg: No such file or directory in the comparison base: missing.go. Use -g for globs.", "old side"},
+		{"rg x --exclude-dir vendor", "rg: unrecognized flag --exclude-dir", "-g '!vendor/**'"},
+		{"rg x ./-g", "rg: checking -g: No such file or directory (os error 2)", "existing repository-relative path"},
+		{"rg -- x ./-g", "rg: checking -g: No such file or directory (os error 2)", "existing repository-relative path"},
+		{"rg -- '-g' ./-g", "rg: checking -g: No such file or directory (os error 2)", "existing repository-relative path"},
+		{"rg -- x ./-g", "rg: No such file or directory in the comparison base: -g. Use -g for globs.", "old side"},
+		{"rg --debug -- x -i", "DEBUG|rg|config\nrg: checking -i: No such file or directory (os error 2)", "before --"},
+		{"rg --trace -- x -g '*.py'", "TRACE|rg|config\nrg: No such file or directory in the comparison base: -g. Use -g for globs.\nTRACE|rg|done", "before --"},
+		{"rg x --exclude-dir vendor", "warning: ignore file\nrg: unrecognized flag --exclude-dir", "-g '!vendor/**'"},
+		{"rg --debug x missing", "DEBUG|rg|No such file or directory\nrg: checking missing: Permission denied (os error 13)", ""},
+		{"rg -- '(' .", "rg: regex parse error", ""},
+		{"rg x --follow", "rg: OCR does not allow --follow", ""},
+	} {
+		argv, _, err := zgRGArgs(tc.command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := zgRGDiagnostic(argv, tc.diagnostic)
+		if !strings.HasPrefix(got, tc.diagnostic) || !strings.Contains(got, tc.hint) || (tc.hint == "" && got != tc.diagnostic) {
+			t.Errorf("%q: unexpected diagnostic %q", tc.command, got)
 		}
 	}
 }

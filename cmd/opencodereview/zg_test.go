@@ -398,10 +398,17 @@ func TestEmbeddedZGComparison(t *testing.T) {
 		for command, want := range map[string]string{
 			"rg -iq candidateonly candidate0.py": "Match found.",
 			"rg --quiet Absent candidate0.py":    "No matches.",
+			"rg -g '*.py' -- '-g' .":             "No matches.",
 		} {
 			got, err := rg.Execute(ctx, map[string]any{"side": side, "command": command})
 			if err != nil || got != prefix+want {
 				t.Errorf("%s %q: %q, %v", side, command, got, err)
+			}
+		}
+		for _, command := range []string{"rg -- CandidateOnly -g '*.py'", "rg -- CandidateOnly --glob '*.py'"} {
+			got, err := rg.Execute(ctx, map[string]any{"side": side, "command": command})
+			if err == nil || !strings.Contains(err.Error(), "exit status 2") || !strings.Contains(err.Error(), "Move all flags and their values before --") {
+				t.Errorf("%s %q: expected option ordering hint, got %q, %v", side, command, got, err)
 			}
 		}
 		for _, command := range []string{

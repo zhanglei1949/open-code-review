@@ -200,23 +200,29 @@ func (p zgProvider) run(ctx context.Context, argv []string, head int) (string, e
 	}
 	if err != nil {
 		var exit *exec.ExitError
+		diagnostic := strings.TrimSpace(stderr.text())
 		if errors.As(err, &exit) {
 			if stdout.stopped && exit.ExitCode() == -1 {
 				// Patched rg exits on search errors before emitting later matches.
 				// Debug logs and ignore warnings can still be present on stderr.
 				if argv[0] != "--rg" && stderr.buf.Len() > 0 {
-					return "", fmt.Errorf("zg %s stopped at output limit with diagnostics: %s", argv[0], strings.TrimSpace(stderr.text()))
+					return "", fmt.Errorf("zg %s stopped at output limit with diagnostics: %s", argv[0], diagnostic)
 				}
 				return stdout.text(), nil
 			}
-			if argv[0] == "--rg" && exit.ExitCode() == 1 {
-				return "No matches.", nil
+			if argv[0] == "--rg" {
+				switch exit.ExitCode() {
+				case 1:
+					return "No matches.", nil
+				case 2:
+					diagnostic = zgRGDiagnostic(argv, diagnostic)
+				}
 			}
 		}
-		if stderr.buf.Len() == 0 {
+		if diagnostic == "" {
 			return "", fmt.Errorf("zg %s: %w", argv[0], err)
 		}
-		return "", fmt.Errorf("zg %s: %w: %s", argv[0], err, strings.TrimSpace(stderr.text()))
+		return "", fmt.Errorf("zg %s: %w: %s", argv[0], err, diagnostic)
 	}
 	// rg -q reports a match by exit status alone. Keep it visible to the model.
 	if argv[0] == "--rg" && stdout.buf.Len() == 0 {

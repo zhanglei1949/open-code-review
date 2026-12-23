@@ -44,6 +44,11 @@ func TestComparisonToolDefinitions(test *testing.T) {
 		if side["type"] != "string" || !reflect.DeepEqual(side["enum"], []any{"new", "old"}) {
 			test.Fatalf("unexpected side: %#v", side)
 		}
+		if updated.Name == "zvec_grep_rg" || updated.Name == "zvec_grep_find_definition" {
+			if updated.Description != original.Function.Description || side["description"] != "Defaults to new (reviewed code). Use old to search the code before the change." {
+				test.Errorf("%s: expected comparison guidance only on the side parameter", updated.Name)
+			}
+		}
 		if !reflect.DeepEqual(updated.Parameters["required"], original.Function.Parameters["required"]) {
 			test.Fatal("required parameters changed")
 		}

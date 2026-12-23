@@ -5,6 +5,7 @@ package tool
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,45 @@ func zgRGArgs(command string) ([]string, int, error) {
 		return nil, 0, errors.New("expected one rg command with a pattern or --files")
 	}
 	return append([]string{"--rg", "--no-config"}, words[1:]...), limit, nil
+}
+
+// Let rg distinguish option values, patterns and paths before suggesting a fix.
+func zgRGDiagnostic(argv []string, message string) string {
+	const base = "rg: No such file or directory in the comparison base: "
+	const current = "rg: checking "
+	for line := range strings.SplitSeq(message, "\n") {
+		if strings.HasPrefix(line, "rg: unrecognized flag --exclude-dir") {
+			return message + "\nUse an exclusion glob such as -g '!vendor/**' with rg."
+		}
+		path, old := strings.CutPrefix(line, base)
+		if old {
+			path = strings.TrimSuffix(path, ". Use -g for globs.")
+		} else {
+			name, _, missing := strings.Cut(line, ": No such file or directory")
+			if !missing || !strings.HasPrefix(name, current) {
+				continue
+			}
+			path = strings.TrimPrefix(name, current)
+		}
+		if zgRGFlagAfterSeparator(argv, path) {
+			return message + "\nrg stops parsing options at --. Move all flags and their values before --. Use ./ for literal paths starting with a dash.\nExample: rg -n -g '*.go' -- 'pattern' ."
+		}
+		if old {
+			return message + "\nUse a path that exists on the old side or . to search from the root."
+		}
+		return message + "\nUse an existing repository-relative path or . to search from the root. Pass globs with -g.\nExample: rg -g '*.go' 'pattern' ."
+	}
+	return message
+}
+
+func zgRGFlagAfterSeparator(argv []string, path string) bool {
+	i := slices.Index(argv, "--")
+	if i < 0 || !strings.HasPrefix(path, "-") {
+		return false
+	}
+	// Path checks strip ./ even when the caller explicitly named a literal file.
+	args := argv[i+1:]
+	return slices.Contains(args, path) && !slices.Contains(args, "./"+path)
 }
 
 func splitZGCommand(command string) ([]string, int, error) {
@@ -106,5 +146,5 @@ func zgHeadLimit(tail string) (int, error) {
 			return min(n, zgMaxLines), nil
 		}
 	}
-	return 0, errors.New("only a trailing | head -N with a positive line count is supported")
+	return 0, errors.New("send one rg command per call. Only a trailing | head -N or | head -n N with a positive line count is supported")
 }

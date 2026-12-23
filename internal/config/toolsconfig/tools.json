@@ -97,7 +97,7 @@
     "name": "zvec_grep_rg",
     "definition": {
       "name": "zvec_grep_rg",
-      "description": "Search for references, call sites, literal text or regex patterns. For a known symbol's definition, start with zvec_grep_find_definition. Output is limited to 200 lines or 32 KiB.",
+      "description": "Search source code using standard ripgrep (rg) CLI syntax. Use for references, call sites, text and regex searches. For symbol definitions, prefer zvec_grep_find_definition.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -105,7 +105,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000,
-            "description": "One rg command, e.g. rg -n -H -F -g '*.py' -- 'lookup(' src | head -40. Use existing repository-relative paths and -g for globs. Quote patterns. Put options before --. Search is recursive. Use -n for lines, -H for paths, -F for literals, -l for matching files, --files to list paths, -c for counts and -q for status only. Avoid -rn: -r replaces matches. No shell commands. Only a trailing | head -N or | head -n N is allowed."
+            "description": "One rg command from the repository root. Use relative paths and -g for globs. Use -n for line numbers. -rn replaces matches with n. No shell expansion, chaining or redirection. A trailing | head -N is supported. Output is limited to 200 lines or 32 KiB."
           }
         },
         "required": [
@@ -119,7 +119,7 @@
     "name": "zvec_grep_find_definition",
     "definition": {
       "name": "zvec_grep_find_definition",
-      "description": "Start here to locate a known function, method, class or type before checking its behavior. Returns up to 10 locations with line ranges and available signatures. Use file_read on the same side to verify the implementation, especially for declarations. Scans up to 128 candidate files (2 MiB each). If incomplete, narrow globs or use zvec_grep_rg. An incomplete scan cannot rule out a definition.",
+      "description": "Find definitions of a known symbol by exact name. Returns up to 10 locations with line ranges and available signatures. Use file_read on the same side to inspect the implementation. If incomplete, narrow globs or use zvec_grep_rg.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -127,7 +127,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024,
-            "description": "Exact symbol name without parentheses, arguments or regex. Use lookup for all owners, Store.lookup or Store::lookup for a specific owner, or ::lookup for a top-level definition."
+            "description": "Exact symbol name without parentheses or arguments. Supports name, Class.method, Class::method and ::name (top-level definition)."
           },
           "globs": {
             "type": "array",
@@ -137,7 +137,7 @@
               "minLength": 1,
               "maxLength": 1024
             },
-            "description": "Optional repository-relative filters. Later matches override earlier ones. For example, [\"src/**\", \"!**/tests/**\"] searches src while excluding tests directories."
+            "description": "Optional repository-relative glob patterns to filter definitions. Prefix with ! to exclude. Later matching patterns take precedence."
           }
         },
         "required": [

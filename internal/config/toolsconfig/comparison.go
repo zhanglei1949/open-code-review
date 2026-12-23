@@ -24,12 +24,15 @@ func WithSnapshotSides(definitions []llm.ToolDef) ([]llm.ToolDef, error) {
 	return withCodeAccessSides(definitions, "snapshot", false)
 }
 
+func isZGTool(name string) bool {
+	return name == "zvec_grep_rg" || name == "zvec_grep_find_definition"
+}
+
 func withCodeAccessSides(definitions []llm.ToolDef, source string, zg bool) ([]llm.ToolDef, error) {
 	result := append([]llm.ToolDef(nil), definitions...)
 	for index, definition := range result {
 		name := definition.Function.Name
-		zgTool := name == "zvec_grep_rg" || name == "zvec_grep_find_definition"
-		if name != "file_read" && name != "file_find" && !(zg && zgTool) {
+		if name != "file_read" && name != "file_find" && !(zg && isZGTool(name)) {
 			continue
 		}
 		updated, err := comparisonDefinition(definition.Function, source)
@@ -65,7 +68,12 @@ func comparisonDefinition(function llm.FunctionDef, source string) (llm.Function
 	if len(propertyMap) > 0 {
 		updatedProperties = append(updatedProperties, ',')
 	}
-	updatedProperties = append(updatedProperties, []byte(`"side":{"type":"string","enum":["new","old"],"description":"The side of the current comparison to access. Defaults to new. Paths and line numbers belong to the selected side."}}`)...)
+	zgTool := isZGTool(function.Name)
+	sideDescription := "The side of the current comparison to access. Defaults to new. Paths and line numbers belong to the selected side."
+	if zgTool {
+		sideDescription = "Defaults to new (reviewed code). Use old to search the code before the change."
+	}
+	updatedProperties = fmt.Appendf(updatedProperties, `"side":{"type":"string","enum":["new","old"],"description":%q}}`, sideDescription)
 	parameters["properties"] = updatedProperties
 	fields["parameters"], _ = json.Marshal(parameters)
 	description := strings.ReplaceAll(function.Description,
@@ -73,11 +81,8 @@ func comparisonDefinition(function llm.FunctionDef, source string) (llm.Function
 		"This tool reads either side of the current comparison.")
 	if source == "snapshot" {
 		description += "\n\nOmit side or use side=new for the captured workspace snapshot, not the live working tree or the index. Use side=old for HEAD frozen at admission, or the empty tree before the first commit. Use the path on the selected side for renames."
-	} else {
+	} else if !zgTool {
 		description += "\n\nOmit side or use side=new for the reviewed new version. Use side=old for the frozen comparison base, not the current target branch tip. For renamed files, use the path on the selected side; paths are not automatically translated. An empty old tree contains no files."
-	}
-	if function.Name == "zvec_grep_rg" {
-		description += " Choose the revision with side. Do not pass --rev in the command."
 	}
 	fields["description"], _ = json.Marshal(description)
 	raw, err := json.Marshal(fields)
