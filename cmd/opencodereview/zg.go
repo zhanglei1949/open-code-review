@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/alibaba/open-code-review/internal/mcp"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
 
@@ -27,26 +26,54 @@ type zgBundle struct {
 var bundledZG *zgBundle
 
 // A range review can read any git object, but ZG reads source files from the checkout.
-func checkZGCheckout(ctx context.Context, reader *tool.FileReader) error {
+func zgCheckout(ctx context.Context, reader *tool.FileReader, runDir string) (string, error) {
 	if reader.Mode == tool.ModeWorkspace {
-		return nil
+		return reader.RepoDir, nil
 	}
 	head, err := reader.Runner.Output(ctx, reader.RepoDir, "rev-parse", "HEAD")
 	if err != nil {
-		return fmt.Errorf("read checkout HEAD: %w", err)
+		return "", fmt.Errorf("read checkout HEAD: %w", err)
 	}
 	if strings.TrimSpace(string(head)) != reader.Ref {
-		return fmt.Errorf("checkout HEAD differs from reviewed revision %s", reader.Ref)
+		return "", fmt.Errorf("checkout HEAD differs from reviewed revision %s", reader.Ref)
 	}
-	status, err := reader.Runner.Output(ctx, reader.RepoDir, "status", "--porcelain", "-z", "--untracked-files=normal")
+	status, err := reader.Runner.Output(ctx, reader.RepoDir, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored")
 	if err != nil {
-		return fmt.Errorf("read checkout status: %w", err)
+		return "", fmt.Errorf("read checkout status: %w", err)
 	}
-	// ZG excludes its own storage. Keep rejecting tracked changes and other untracked files.
-	if len(status) != 0 && string(status) != "?? .zvec-grep/\x00" {
-		return fmt.Errorf("checkout has local changes outside reviewed revision %s", reader.Ref)
+	export := false
+	for entry := range strings.SplitSeq(string(status), "\x00") {
+		switch {
+		case entry == "", entry == "?? .zvec-grep/", strings.HasPrefix(entry, "!! .zvec-grep/"):
+			continue
+		case strings.HasPrefix(entry, "!! "):
+			export = true
+		default:
+			return "", fmt.Errorf("checkout has local changes outside reviewed revision %s", reader.Ref)
+		}
 	}
-	return nil
+	if !export {
+		// A clean status can hide local edits, missing sparse paths or a
+		// populated submodule whose files don't belong to the reviewed tree.
+		tracked, err := reader.Runner.Output(ctx, reader.RepoDir, "ls-files", "--stage", "--sparse", "-v", "-z")
+		if err != nil {
+			return "", fmt.Errorf("read checkout index: %w", err)
+		}
+		for entry := range bytes.SplitSeq(tracked, []byte{0}) {
+			if len(entry) != 0 && (!bytes.HasPrefix(entry, []byte("H ")) || bytes.HasPrefix(entry, []byte("H 160000 "))) {
+				export = true
+				break
+			}
+		}
+	}
+	if !export {
+		return reader.RepoDir, nil
+	}
+	root := filepath.Join(runDir, "target")
+	if err := reader.Runner.ExportTree(ctx, reader.RepoDir, reader.Ref, root); err != nil {
+		return "", fmt.Errorf("export reviewed TARGET: %w", err)
+	}
+	return root, nil
 }
 
 func startZG(ctx context.Context, reader *tool.FileReader, reg *tool.Registry) (_ func(), retErr error) {
@@ -65,51 +92,30 @@ func startZG(ctx context.Context, reader *tool.FileReader, reg *tool.Registry) (
 	if bin == "" && !useBundle {
 		return nil, nil
 	}
-	if err := checkZGCheckout(ctx, reader); err != nil {
-		return nil, err
-	}
 	runDir, err := os.MkdirTemp("", "ocr-zg-")
 	if err != nil {
 		return nil, fmt.Errorf("create ZG workspace: %w", err)
 	}
-	var client *mcp.Client
-	cleanup := func() error {
-		var err error
-		if client != nil {
-			err = client.Close()
-		}
-		return errors.Join(err, os.RemoveAll(runDir))
-	}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, cleanup())
+			retErr = errors.Join(retErr, os.RemoveAll(runDir))
 		}
 	}()
+	root, err := zgCheckout(ctx, reader, runDir)
+	if err != nil {
+		return nil, err
+	}
 	if useBundle {
 		if err := unpackZG(*bundledZG, runDir); err != nil {
 			return nil, fmt.Errorf("unpack bundled ZG: %w", err)
 		}
 		bin = filepath.Join(runDir, "zg")
 	}
-	// A private home isolates user settings. Source mode also skips indexes in
-	// the checkout and its ancestors, which ZG otherwise discovers by walking up.
-	env := []string{
-		"HOME=" + runDir,
-		"ZVEC_GREP_HOME=" + filepath.Join(runDir, "runtime"),
-		"OCR_ZG_SOURCE_ONLY=1",
-	}
-	args := []string{"--server", "stdio-source"}
-	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	client, err = mcp.NewClient(startCtx, "builtin-zg", bin, args, env, reader.RepoDir, Version)
-	if err != nil {
-		return nil, fmt.Errorf("start ZG (requires OCR support for --server stdio-source): %w", err)
-	}
-	if err := client.RegisterZG(reg, reader.RepoDir); err != nil {
+	if err := tool.RegisterZG(ctx, reg, bin, root, runDir); err != nil {
 		return nil, err
 	}
 	return func() {
-		if err := cleanup(); err != nil {
+		if err := os.RemoveAll(runDir); err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: clean up built-in ZG: %v\n", err)
 		}
 	}, nil

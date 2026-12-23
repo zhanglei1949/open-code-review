@@ -1,0 +1,318 @@
+diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hiargs.rs
+--- a/ripgrep/crates/core/flags/hiargs.rs
++++ b/ripgrep/crates/core/flags/hiargs.rs
+@@ -27,6 +27,100 @@ use crate::{
+     search::{PatternMatcher, Printer, SearchWorker, SearchWorkerBuilder},
+ };
+
++// Validate the native parser's result before normalization can open auxiliary
++// files or start a hostname command. The OCR tool is a search-only interface.
++fn check_ocr_options(low: &mut LowArgs) -> anyhow::Result<()> {
++    anyhow::ensure!(
++        matches!(low.mode, Mode::Search(_) | Mode::Files),
++        "OCR supports only rg searches and --files"
++    );
++    anyhow::ensure!(
++        low.extra.revision.is_none() && !low.follow,
++        "OCR does not allow --rev or --follow"
++    );
++    anyhow::ensure!(
++        low.pre.is_none() && !low.search_zip && low.hostname_bin.is_none(),
++        "OCR does not allow --pre, --search-zip or --hostname-bin"
++    );
++    anyhow::ensure!(
++        low.ignore_file.is_empty()
++            && !low
++                .patterns
++                .iter()
++                .any(|p| matches!(p, PatternSource::File(_)))
++            && !low.inputs.iter().any(InputSource::is_optional_flag),
++        "OCR does not allow --file, --ignore-file, --in or --in0"
++    );
++    // Match the pinned grep-regex Config::default limits.
++    anyhow::ensure!(
++        low.regex_size_limit.is_none_or(|n| n <= 100 * (1 << 20)),
++        "OCR limits --regex-size-limit to 100 MiB"
++    );
++    anyhow::ensure!(
++        low.dfa_size_limit.is_none_or(|n| n <= 1000 * (1 << 20)),
++        "OCR limits --dfa-size-limit to 1000 MiB"
++    );
++    // Quiet mode can still succeed after an error if a later file matches.
++    crate::messages::OCR_FAIL_FAST
++        .store(!low.quiet, std::sync::atomic::Ordering::Relaxed);
++    // Parallel search buffers a whole file. Enforce streaming after parsing
++    // so explicit threading and buffering flags cannot delay head.
++    if std::env::var_os("OCR_ZG_HEAD").is_some() {
++        low.threads = Some(1);
++        low.buffer = BufferMode::Line;
++    }
++    anyhow::ensure!(
++        low.threads.is_none_or(|n| n <= default_thread_count()),
++        "OCR limits --threads to the rg default ({})",
++        default_thread_count()
++    );
++    Ok(())
++}
++
++// Only operands remaining after pattern extraction are search roots.
++// Explicit files bypass rg's recursive symlink and storage filters.
++fn check_ocr_paths(inputs: &[InputSource]) -> anyhow::Result<()> {
++    for input in inputs {
++        let InputSource::PositionalArgument(raw) = input else {
++            anyhow::bail!("OCR requires positional paths");
++        };
++        let path = Path::new(raw);
++        anyhow::ensure!(
++            !path.as_os_str().is_empty() && path != Path::new("-"),
++            "OCR requires checkout-relative paths"
++        );
++        let mut current = PathBuf::new();
++        for part in path.components() {
++            match part {
++                std::path::Component::CurDir => continue,
++                std::path::Component::Normal(name)
++                    if !name
++                        .as_encoded_bytes()
++                        .eq_ignore_ascii_case(b".git")
++                        && !name
++                            .as_encoded_bytes()
++                            .eq_ignore_ascii_case(b".zvec-grep") =>
++                {
++                    current.push(name);
++                }
++                _ => anyhow::bail!(
++                    "invalid OCR search path: {}",
++                    path.display()
++                ),
++            }
++            let metadata = current
++                .symlink_metadata()
++                .with_context(|| format!("checking {}", current.display()))?;
++            anyhow::ensure!(
++                metadata.is_file() || metadata.is_dir(),
++                "OCR rejects symlinks and special files: {}",
++                current.display()
++            );
++        }
++    }
++    Ok(())
++}
++
+ /// A high level representation of CLI arguments.
+ ///
+ /// The distinction between low and high level arguments is somewhat arbitrary
+@@ -281,7 +375,14 @@ impl HiArgs {
+         }
+
+         state.literal_dash |= low.extra.revision.is_some();
++        let ocr = !library && std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some();
++        if ocr {
++            check_ocr_options(&mut low)?;
++        }
+         let patterns = Patterns::from_low_args(&mut state, &mut low)?;
++        if ocr {
++            check_ocr_paths(&low.inputs)?;
++        }
+         let paths = Paths::from_low_args(&mut state, &patterns, &mut low)?;
+
+         let binary = BinaryDetection::from_low_args(&state, &low);
+@@ -1020,6 +1121,10 @@ impl HiArgs {
+             }
+         }
+         self.walk.configure(&mut builder);
++        if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
++            // A clean TARGET export can lack .git. Honor only in-tree rules.
++            builder.require_git(false).git_exclude(false).git_global(false);
++        }
+         builder
+             .threads(self.threads)
+             .skip_stdout(!self.library && matches!(self.mode, Mode::Search(_)))
+diff --git a/ripgrep/crates/core/messages.rs b/ripgrep/crates/core/messages.rs
+--- a/ripgrep/crates/core/messages.rs
++++ b/ripgrep/crates/core/messages.rs
+@@ -30,6 +30,9 @@ static MESSAGES: AtomicBool = AtomicBool::new(false);
+ static IGNORE_MESSAGES: AtomicBool = AtomicBool::new(false);
+ /// Flipped to true when an error message is printed.
+ static ERRORED: AtomicBool = AtomicBool::new(false);
++/// Only enabled by OCR's CLI parser. A later match can cause the parent
++/// to stop the process before dispatch returns the search error status.
++pub(crate) static OCR_FAIL_FAST: AtomicBool = AtomicBool::new(false);
+
+ /// Like eprintln, but locks stdout to prevent interleaving lines.
+ ///
+@@ -87,6 +90,9 @@ macro_rules! err_message {
+     ($($tt:tt)*) => {
+         $crate::messages::set_errored();
+         message!($($tt)*);
++        if $crate::messages::OCR_FAIL_FAST.load(std::sync::atomic::Ordering::Relaxed) {
++            std::process::exit(2);
++        }
+     }
+ }
+
+diff --git a/ripgrep/crates/ignore/src/dir.rs b/ripgrep/crates/ignore/src/dir.rs
+--- a/ripgrep/crates/ignore/src/dir.rs
++++ b/ripgrep/crates/ignore/src/dir.rs
+@@ -233,7 +233,12 @@ impl Ignore {
+         // List of parents, from child to root.
+         let mut parents = vec![];
+         let mut path = &**absolute_base;
++        // Keep ignore rules from the checkout root down to a search subdirectory.
++        let root = std::env::var_os("OCR_ZG_ROOT").map(PathBuf::from);
+         while let Some(parent) = path.parent() {
++            if root.as_ref().is_some_and(|root| !parent.starts_with(root)) {
++                break;
++            }
+             parents.push(parent);
+             path = parent;
+         }
+@@ -1081,6 +1086,9 @@ pub(crate) fn create_gitignore<T: AsRef<OsStr>>(
+     builder.case_insensitive(case_insensitive).unwrap();
+     for name in names {
+         let gipath = dir_for_ignorefile.join(name.as_ref());
++        if std::env::var_os("OCR_ZG_ROOT").is_some() && gipath.is_symlink() {
++            continue;
++        }
+         // This check is not necessary, but is added for performance. Namely,
+         // a simple stat call checking for existence can often be just a bit
+         // quicker than actually trying to open a file. Since the number of
+diff --git a/rust/Cargo.lock b/rust/Cargo.lock
+--- a/rust/Cargo.lock
++++ b/rust/Cargo.lock
+@@ -2215,7 +2215,6 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+ [[package]]
+ name = "globset"
+ version = "0.4.22"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "aho-corasick",
+  "bstr",
+@@ -2227,7 +2226,6 @@ dependencies = [
+ [[package]]
+ name = "grep"
+ version = "0.4.2"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "grep-cli",
+  "grep-matcher",
+@@ -2240,7 +2238,6 @@ dependencies = [
+ [[package]]
+ name = "grep-cli"
+ version = "0.1.13"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "bstr",
+  "globset",
+@@ -2253,7 +2250,6 @@ dependencies = [
+ [[package]]
+ name = "grep-matcher"
+ version = "0.1.10"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "memchr",
+ ]
+@@ -2261,7 +2257,6 @@ dependencies = [
+ [[package]]
+ name = "grep-pcre2"
+ version = "0.1.11"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "grep-matcher",
+  "log",
+@@ -2271,7 +2266,6 @@ dependencies = [
+ [[package]]
+ name = "grep-printer"
+ version = "0.3.2"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "bstr",
+  "grep-matcher",
+@@ -2285,7 +2279,6 @@ dependencies = [
+ [[package]]
+ name = "grep-regex"
+ version = "0.1.15"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "bstr",
+  "grep-matcher",
+@@ -2297,7 +2290,6 @@ dependencies = [
+ [[package]]
+ name = "grep-searcher"
+ version = "0.1.18"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "bstr",
+  "encoding_rs",
+@@ -2621,7 +2613,6 @@ dependencies = [
+ [[package]]
+ name = "ignore"
+ version = "0.4.35"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "crossbeam-deque",
+  "globset",
+@@ -4389,7 +4380,6 @@ dependencies = [
+ [[package]]
+ name = "ripgrep"
+ version = "16.0.0"
+-source = "git+https://github.com/zvec-ai/ripgrep.git?rev=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be#d4036f6bc1a8eb72c86f138aca0d0e781b03b8be"
+ dependencies = [
+  "anyhow",
+  "bstr",
+diff --git a/rust/Cargo.toml b/rust/Cargo.toml
+--- a/rust/Cargo.toml
++++ b/rust/Cargo.toml
+@@ -13,7 +13,7 @@ publish = false
+
+ [workspace.dependencies]
+ # Use the same ripgrep core for the process CLI and structured searches.
+-ripgrep = { git = "https://github.com/zvec-ai/ripgrep.git", rev = "d4036f6bc1a8eb72c86f138aca0d0e781b03b8be", features = ["pcre2"] }
++ripgrep = { path = "../ripgrep", features = ["pcre2"] }
+ # Use the exact unmodified upstream revision validated by the PDF PoC.
+ liteparse = { git = "https://github.com/run-llama/liteparse.git", rev = "89735b9fe99dfa493008a21706b48e3309792da8", default-features = false }
+ liteparse-pdfium = { git = "https://github.com/run-llama/liteparse.git", rev = "89735b9fe99dfa493008a21706b48e3309792da8" }
+diff --git a/rust/crates/zg-engine/src/workspace/mod.rs b/rust/crates/zg-engine/src/workspace/mod.rs
+--- a/rust/crates/zg-engine/src/workspace/mod.rs
++++ b/rust/crates/zg-engine/src/workspace/mod.rs
+@@ -21,6 +21,10 @@ pub(crate) const CURRENT_INDEX_VERSION: u32 = 3;
+ pub(crate) fn find_nearest_workspace(
+     directory: &Path,
+ ) -> Result<Option<(PathBuf, WorkspaceLayout)>, EngineError> {
++    // OCR must read its checked-out revision even when an ancestor has an index.
++    if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
++        return Ok(None);
++    }
+     let config = crate::config::read()?;
+     let mut root = directory.to_path_buf();
+     loop {
+diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
+--- a/rust/crates/zg/src/main.rs
++++ b/rust/crates/zg/src/main.rs
+@@ -95,6 +95,12 @@ fn main() -> ExitCode {
+             if DAEMON_LOGGING.load(Ordering::Relaxed) {
+                 tracing::error!(%error, "daemon failed");
+             }
++            // Reserve exit 1 for rg's no-match result even with --debug output.
++            if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some()
++                && std::env::args_os().nth(1).is_some_and(|arg| arg == "--rg")
++            {
++                return ExitCode::from(2);
++            }
+             ExitCode::FAILURE
+         }
+     }
+@@ -166,7 +172,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
+         }
+         CliPlan::Version => {
+             warn();
+-            writeln!(zg_cli::stdout(), "{}", env!("CARGO_PKG_VERSION"))?;
++            let suffix = if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
++                "+ocr-cli-v4"
++            } else {
++                ""
++            };
++            writeln!(zg_cli::stdout(), "{}{suffix}", env!("CARGO_PKG_VERSION"))?;
+             return Ok(ExitCode::SUCCESS);
+         }
+         CliPlan::Install(args) if args.upgrade_installed => {

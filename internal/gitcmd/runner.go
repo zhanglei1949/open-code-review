@@ -64,6 +64,30 @@ func (r *Runner) WithoutLazyFetch() *Runner {
 	return &view
 }
 
+// ExportTree materializes a pinned tree in a new private directory. A separate
+// index keeps sparse checkout and local index flags out of the exported files.
+func (r *Runner) ExportTree(ctx context.Context, repo, revision, dir string) error {
+	analysis, err := r.ForAnalysis(ctx, repo)
+	if err != nil {
+		return err
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		return err
+	}
+	view := *analysis
+	view.snapshotEnv = []string{"GIT_INDEX_FILE=" + root + ".index"}
+	view.configArgs = append(slices.Clone(analysis.configArgs), "-c", "core.sparseCheckout=false", "-c", "core.splitIndex=false")
+	if _, err := view.Output(ctx, repo, "read-tree", revision); err != nil {
+		return fmt.Errorf("read tree %s: %w", revision, err)
+	}
+	_, err = view.Output(ctx, repo, "checkout-index", "--all", "--prefix="+root+string(filepath.Separator))
+	return err
+}
+
 func (r *Runner) WithSnapshotStorage(ctx context.Context, directory string) (*Runner, error) {
 	if r == nil || r.configuredRepo == "" || !filepath.IsAbs(directory) {
 		return nil, errors.New("snapshot storage requires an Analysis Git view and a private absolute directory")

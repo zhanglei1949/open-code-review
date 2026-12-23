@@ -10,10 +10,11 @@ goarch=${3:?Missing GOARCH}
 archive_output=${4-}
 source_ref=codex/ocr-converged-eval
 revision=91f111949a3e8243a7fcaaea366678a4e2642cbd
+rg_revision=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be
 archive=zg-linux-amd64.tar.gz
 checksum_lock=scripts/zg-linux-amd64.sha256
 glibc_baseline=2.28
-archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-stdio-v3/$archive"
+archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-cli-v4/$archive"
 
 cd "$(dirname "$0")/.."
 case "$goos/$goarch" in
@@ -67,14 +68,18 @@ stage_from_source() {
         return 1
     fi
 
-    # Apply OCR's source-only MCP patch without modifying the pinned checkout.
+    # Patch private copies only. The rg policy runs after its native parser.
     source_dir=$(cd "$source_dir" && pwd -P)
     local patched_source="$PWD/$scratch/source"
     local target="$source_dir/rust/target"
     mkdir "$patched_source"
     git -C "$source_dir" archive "$revision" | tar -xf - -C "$patched_source"
+    git init -q --bare "$scratch/rg.git"
+    git -C "$scratch/rg.git" fetch --depth=1 https://github.com/zvec-ai/ripgrep.git "$rg_revision"
+    mkdir "$patched_source/ripgrep"
+    git -C "$scratch/rg.git" archive "$rg_revision" | tar -xf - -C "$patched_source/ripgrep"
     git -C "$patched_source" init -q
-    git -C "$patched_source" apply --whitespace=error "$PWD/scripts/zg-stdio-direct.patch"
+    git -C "$patched_source" apply --whitespace=error "$PWD/scripts/zg-source-only.patch"
     (
         cd "$patched_source/rust"
         CARGO_TARGET_DIR="$target" cargo build --locked --package zg --profile "$profile"

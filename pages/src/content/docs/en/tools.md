@@ -377,21 +377,42 @@ Returns up to **100** matches. Narrow the filename keyword to see fewer results.
 
 ## Built-in ZG tools
 
-For commit and range reviews, OCR verifies that the checkout is clean and
-matches the reviewed head. It extracts the embedded ZG executable and shared
-libraries to a private directory, starts a direct stdio MCP child, then closes
-the child and removes the directory when the review ends. Neither tool requires
-OCR to build an index or download an embedding model. Both read the checked-out
-source directly and skip index discovery in the repository and its ancestors.
+For commit and range reviews, OCR checks HEAD against the reviewed revision
+and rejects local changes and untracked source files. It reuses a clean
+checkout, which must stay unchanged during review. Ignored artifacts,
+sparse entries, `assume-unchanged`, `skip-worktree` or submodules trigger
+a private export from the reviewed commit. The export uses its own Git
+index and excludes submodule contents. Scans use the live workspace.
+
+OCR extracts the embedded ZG executable and shared libraries once per review
+and removes the private directory when the review ends. Both tools run the
+ZG CLI with a one-minute timeout. They read source files directly, skip
+index discovery in the repository and its ancestors, and require no embedding
+model.
 
 - `zvec_grep_rg` takes one command, for example
-  `{"command":"rg -n -F -g '*.go' -- 'retryDelay' src"}`. ZG parses the command
-  without a shell. Use repository-relative paths and an optional trailing
-  `| head -N` to request fewer results. OCR returns up to 200 matches or files
-  and 32 KiB per call. When output is truncated, narrow the path or pattern.
+  `{"command":"rg -n -F -g '*.go' -- 'retryDelay' src"}`. OCR passes arguments
+  directly to `zg --rg`. Use `-il` to list matching files ignoring case, `-o`
+  for matched text, `-c` for counts and `-g` for globs. Search is recursive
+  by default. Use `-n` for line numbers. In `-rn`, ripgrep interprets `n` as
+  replacement text for `-r`. OCR splits arguments without invoking a shell.
+  With a trailing `| head -N` or `| head -n N`, ZG enforces one thread and
+  line buffering after parsing all flags. OCR stops the search when N lines
+  arrive, with a ceiling of 200 lines or 32 KiB. Debug logs and ignore
+  warnings do not invalidate matches. Except in ripgrep's quiet mode
+  (`-q`), a search error stops the search immediately with exit code 2.
+  The `--no-messages` flag suppresses diagnostics but preserves failure.
+  ZG validates parsed options and checkout-relative paths before reading
+  search inputs. It rejects symlink traversal, revision searches, external
+  commands, compressed-file helpers, file-based pattern and path lists,
+  extra ignore files, and effective thread counts above the ripgrep default.
+  The regex size and DFA cache limits cannot exceed the pinned engine's
+  defaults of 100 MiB and 1000 MiB respectively. Ignore rules come from
+  within the search checkout.
 - `zvec_grep_find_definition` takes a symbol and optional ordered path filters,
   for example `{"symbol":"Store.get","globs":["src/**","!**/tests/**"]}`.
-  ZG checks syntax in up to 128 candidate files of at most 2 MiB each.
+  OCR runs `zg --find-definition --mode direct`. ZG checks syntax in up to
+  128 candidate files of at most 2 MiB each.
   Narrow the globs if ZG reports an incomplete scan.
 
 OCR supplies the repository root for both tools. Use `file_read` for the old
@@ -399,8 +420,8 @@ side of a comparison. OCR omits ZG tools for captured workspace snapshots.
 
 Set `OCR_ZG_BINARY` to an empty string to disable the tools or to the path of
 a ZG executable built with this branch's patch. Builds without embedded ZG
-can also use a patched `zg` on PATH. External binaries must support
-`--server stdio-source` so that the same source-only policy applies.
+can also use a patched `zg` on PATH. OCR verifies that `zg --version` reports
+the `+ocr-cli-v4` suffix with `OCR_ZG_SOURCE_ONLY=1` before registration.
 
 ### Packaging ZG
 
@@ -412,11 +433,12 @@ uses the same package and writes `dist/opencodereview-linux-amd64`.
 To prepare the package, set `ZG_SOURCE` to a clean checkout of
 [`codex/ocr-converged-eval`](https://github.com/zhanglei1949/zvec-grep/tree/codex/ocr-converged-eval)
 at the commit pinned in `scripts/stage-zg.sh`. Run `make zg-linux-amd64-bundle`
-in the ZG manylinux amd64 builder with glibc 2.28. The build applies
-`scripts/zg-stdio-direct.patch` to a temporary source copy and audits the
+in the ZG manylinux amd64 builder with glibc 2.28. The build fetches the pinned
+`zvec-ai/ripgrep` revision, applies `scripts/zg-source-only.patch` to temporary
+copies of ZG and ripgrep, then audits the
 executable and libraries against the same glibc baseline. Publish
 `zg-linux-amd64.tar.gz` to the public ZG fork under the release tag
-`ocr-zg-<ZG commit>-stdio-v3` and commit its verified digest to the checksum file.
+`ocr-zg-<ZG commit>-cli-v4` and commit its verified digest to the checksum file.
 With `ZG_SOURCE` set, `make build` can also stage from source on matching
 macOS or in the Linux builder.
 

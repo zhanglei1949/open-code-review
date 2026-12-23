@@ -11,7 +11,6 @@ import (
 	"testing/fstest"
 
 	"github.com/alibaba/open-code-review/internal/gitcmd"
-	"github.com/alibaba/open-code-review/internal/mcp"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
 
@@ -49,7 +48,13 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	if _, err := git.Run(ctx, dir, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git.Run(ctx, dir, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty"); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "live.rs"), []byte("fn target() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(ctx, dir, "add", "live.rs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(ctx, dir, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "first"); err != nil {
 		t.Fatal(err)
 	}
 	rev, err := git.Run(ctx, dir, "rev-parse", "HEAD")
@@ -57,8 +62,8 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &tool.FileReader{RepoDir: dir, Mode: tool.ModeCommit, Ref: strings.TrimSpace(rev), Runner: git}
-	if err := checkZGCheckout(ctx, reader); err != nil {
-		t.Fatal(err)
+	if root, err := zgCheckout(ctx, reader, t.TempDir()); err != nil || root != dir {
+		t.Fatalf("clean checkout: %q, %v", root, err)
 	}
 	storage := filepath.Join(dir, ".zvec-grep")
 	if err := os.Mkdir(storage, 0700); err != nil {
@@ -67,22 +72,42 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(storage, "manifest.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkZGCheckout(ctx, reader); err != nil {
+	if _, err := zgCheckout(ctx, reader, t.TempDir()); err != nil {
 		t.Fatalf("untracked ZG storage blocked review: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("ignored.rs\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ignored := filepath.Join(dir, "ignored.rs")
+	if err := os.WriteFile(ignored, []byte("fn stale() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := zgCheckout(ctx, reader, t.TempDir())
+	if err != nil || root == dir {
+		t.Fatalf("expected isolated TARGET: %q, %v", root, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "live.rs")); err != nil || string(data) != "fn target() {}" {
+		t.Fatalf("exported source: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "ignored.rs")); !os.IsNotExist(err) {
+		t.Fatalf("ignored file in TARGET: %v", err)
+	}
+	if _, err := os.Stat(ignored); err != nil {
+		t.Fatal(err)
+	}
 	reader.Ref = "different"
-	if err := checkZGCheckout(ctx, reader); err == nil {
+	if _, err := zgCheckout(ctx, reader, t.TempDir()); err == nil {
 		t.Fatal("wrong revision accepted")
 	}
 	reader.Ref = strings.TrimSpace(rev)
 	if err := os.WriteFile(filepath.Join(dir, "untracked"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkZGCheckout(ctx, reader); err == nil {
+	if _, err := zgCheckout(ctx, reader, t.TempDir()); err == nil {
 		t.Fatal("dirty snapshot accepted")
 	}
 	reader.Mode = tool.ModeWorkspace
-	if err := checkZGCheckout(ctx, reader); err != nil {
+	if _, err := zgCheckout(ctx, reader, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("OCR_ZG_BINARY", "")
@@ -94,7 +119,142 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := mcp.AvailableZGTools(defs, reg); len(got) != 1 || got[0].Function.Name != "file_read" {
+	if got := tool.AvailableZGTools(defs, reg); len(got) != 1 || got[0].Function.Name != "file_read" {
 		t.Fatalf("offered unavailable tools: %v", got)
+	}
+}
+
+func TestZGCheckoutSpecialIndex(t *testing.T) {
+	for _, scenario := range []string{"assume-unchanged", "skip-worktree", "sparse", "submodule"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, dir := t.Context(), initTestGitRepo(t)
+			runner := gitcmd.New(1)
+			git := func(args ...string) string {
+				t.Helper()
+				out, err := runner.Run(ctx, dir, args...)
+				if err != nil {
+					t.Fatalf("git %v: %v, %s", args, err, out)
+				}
+				return strings.TrimSpace(out)
+			}
+			if err := os.Mkdir(filepath.Join(dir, "lib"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const file = "lib/live.rs"
+			path := filepath.Join(dir, file)
+			if err := os.WriteFile(path, []byte("fn target() {}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			git("add", file)
+			if scenario == "submodule" {
+				git("clone", "-q", "--local", ".", "dep")
+				git("update-index", "--add", "--cacheinfo", "160000,"+git("rev-parse", "HEAD")+",dep")
+			}
+			git("commit", "-qm", "target")
+			ref := git("rev-parse", "HEAD")
+			switch scenario {
+			case "assume-unchanged", "skip-worktree":
+				git("update-index", "--"+scenario, file)
+				if err := os.WriteFile(path, []byte("fn stale() {}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "sparse":
+				git("sparse-checkout", "set", "--cone", "--sparse-index", "src")
+			}
+			before := git("ls-files", "--stage", "--sparse", "-v")
+			reader := &tool.FileReader{RepoDir: dir, Mode: tool.ModeCommit, Ref: ref, Runner: runner}
+			root, err := zgCheckout(ctx, reader, t.TempDir())
+			if err != nil || root == dir {
+				t.Fatalf("expected private TARGET, got %q, %v", root, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(root, file)); err != nil || string(data) != "fn target() {}" {
+				t.Fatalf("exported file: %q, %v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "dep", "README.md")); !os.IsNotExist(err) {
+				t.Fatalf("submodule content in TARGET: %v", err)
+			}
+			if git("ls-files", "--stage", "--sparse", "-v") != before {
+				t.Fatal("checkout index changed")
+			}
+		})
+	}
+}
+
+func TestEmbeddedZGPolicy(t *testing.T) {
+	if bundledZG == nil {
+		t.Skip("requires an embedded ZG payload (-tags zg_embedded)")
+	}
+	ctx := t.Context()
+	home, parent := t.TempDir(), t.TempDir()
+	root := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		".ignore":             "live.rs\n",
+		"repo/.gitignore":     "ignored.rs\n",
+		"repo/src/live.rs":    "fn target() {} // --pre\n",
+		"repo/src/ignored.rs": "fn target() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(parent, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(parent, filepath.Join(root, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpackZG(*bundledZG, home); err != nil {
+		t.Fatal(err)
+	}
+	reg := tool.NewRegistry()
+	if err := tool.RegisterZG(ctx, reg, filepath.Join(home, "zg"), root, home); err != nil {
+		t.Fatal(err)
+	}
+	rg, ok := reg.Get("zvec_grep_rg")
+	if !ok {
+		t.Fatal("rg not registered")
+	}
+	for command, want := range map[string]string{
+		"rg --debug target src | head -1":                              "fn target()",
+		"rg --trace missing src | head -1":                             "No matches.",
+		"rg -il TARGET src":                                            "src/live.rs",
+		"rg -F -- '--pre' src":                                         "fn target()",
+		"rg -rn target src/live.rs":                                    "fn n()",
+		"rg --regex-size-limit 100M --dfa-size-limit=1000M target src": "fn target()",
+		"rg --block-buffered -j99 target src | head -1":                "fn target()",
+	} {
+		got, err := rg.Execute(ctx, map[string]any{"command": command})
+		if err != nil || !strings.Contains(got, want) || strings.Contains(got, "ignored.rs") {
+			t.Errorf("%s: %q, %v", command, got, err)
+		}
+	}
+	t.Run("read failure before a later match", func(t *testing.T) {
+		denied := filepath.Join(root, "denied.rs")
+		if err := os.WriteFile(denied, []byte("target"), 0000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.ReadFile(denied); err == nil {
+			t.Skip("current user can read mode 0000 files")
+		} else if !os.IsPermission(err) {
+			t.Fatal(err)
+		}
+		for _, command := range []string{
+			"rg target denied.rs src/live.rs | head -1",
+			"rg --no-messages target denied.rs src/live.rs | head -1",
+		} {
+			if got, err := rg.Execute(t.Context(), map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), "exit status 2") {
+				t.Errorf("%s: expected search error before the match, got %q, %v", command, got, err)
+			}
+		}
+	})
+	for _, command := range []string{
+		"rg --pre=cat x", "rg -z x", "rg --hostname-bin=cat x", "rg --rev HEAD x",
+		"rg -iL x", "rg -ifsrc/live.rs", "rg --ignore-file=src/live.rs x", "rg --in0=src/live.rs x",
+		"rg --regex-size-limit=101M x", "rg --dfa-size-limit 1001M x | head -1", "rg -j99 x",
+		"rg -e x ../", "rg --files /", "rg x .git", "rg x .zvec-grep", "rg x outside/repo",
+	} {
+		if got, err := rg.Execute(ctx, map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), "OCR") {
+			t.Errorf("%s: expected OCR policy rejection, got %q, %v", command, got, err)
+		}
 	}
 }

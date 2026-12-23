@@ -79,15 +79,22 @@ def verify(binary, root, reviews_started, scenario):
         (storage / "manifest.json").write_text("{")
         (storage / "stale.rs").write_text("fn target() -> i32 { 42 }")
         (repo / ".git/info/exclude").write_text(".zvec-grep/\n")
+    elif scenario == "ignored":
+        (repo / ".git/info/exclude").write_text("ignored.rs\n")
+        (repo / "ignored.rs").write_text("fn target() -> i32 { 42 }")
     elif scenario == "ancestor":
         # An existing index without a manifest normally makes discovery fail.
         (root / ".zvec-grep/index").mkdir(parents=True)
 
     tools = TOOLS.copy()
-    requested = {"clean": None, "broken": 2, "ancestor": 999}[scenario]
-    if requested is not None:
-        tools["zvec_grep_rg"] = {"command": TOOLS["zvec_grep_rg"]["command"] + f" | head -{requested}"}
-    limit = min(requested or 200, 200)
+    if scenario == "clean":
+        tools["zvec_grep_rg"] = {"command": "rg -il 'TARGET' -g '*.rs'"}
+    else:
+        requested = 2 if scenario == "broken" else 999
+        command = TOOLS["zvec_grep_rg"]["command"] + " --block-buffered -j99"
+        if scenario == "broken":
+            command += " --debug"
+        tools["zvec_grep_rg"] = {"command": f"{command} | head -{requested}"}
 
     seen = {}
     advertised = set()
@@ -172,11 +179,19 @@ def verify(binary, root, reviews_started, scenario):
     assert Path("zg") in payload_entries, payload_entries
     unexpected = {Path("models"), Path("runtime/models"), Path("index"), Path("runtime/index")}
     assert payload_entries.isdisjoint(unexpected), payload_entries & unexpected
-    assert "calls.rs:1" in seen["zvec_grep_find_definition"], seen
+    definition = seen["zvec_grep_find_definition"]
+    assert "calls.rs:1" in definition and "stale.rs" not in definition, definition
     matches = seen["zvec_grep_rg"]
-    assert "calls.rs" in matches and "2:\t    42" in matches, matches
-    assert matches.count("42 more matches") == limit - 1, matches
-    assert "More matches omitted" in matches and "stale.rs" not in matches, matches
+    if scenario == "clean":
+        assert matches.strip() in {"calls.rs", "./calls.rs"}, matches
+    else:
+        limit = min(requested, 200)
+        assert "calls.rs:2:    42" in matches, matches
+        assert matches.count("42 more matches") == limit - 1, matches
+        assert "Output limit reached" in matches and "stale.rs" not in matches, matches
+    if scenario == "ignored":
+        assert "ignored.rs" not in matches and "ignored.rs" not in definition, seen
+        assert (repo / "ignored.rs").is_file()
     if scenario == "broken":
         assert (storage / "manifest.json").read_text() == "{"
     else:
@@ -189,7 +204,7 @@ def verify(binary, root, reviews_started, scenario):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ocr-zg-smoke-", dir="/tmp") as directory:
         binary = Path(sys.argv[1]).resolve()
-        scenarios = ("clean", "broken", "ancestor")
+        scenarios = ("clean", "broken", "ancestor", "ignored")
         reviews_started = threading.Barrier(len(scenarios))
         with ThreadPoolExecutor(max_workers=len(scenarios)) as pool:
             reviews = []

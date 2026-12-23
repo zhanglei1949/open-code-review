@@ -14,7 +14,6 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/config/toolsconfig"
 	"github.com/alibaba/open-code-review/internal/llm"
-	"github.com/alibaba/open-code-review/internal/mcp"
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/tool"
@@ -44,7 +43,7 @@ func TestReviewExecutionEquivalence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definitions = mcp.AvailableZGTools(definitions, tool.NewRegistry())
+	definitions = tool.AvailableZGTools(definitions, tool.NewRegistry())
 	for _, mode := range []string{"review", "scan"} {
 		for _, scenario := range []string{"normal", "failed", "invalid", "invalid_comment_shape", "repaired", "async", "round_budget", "token_budget", "compression", "relocation"} {
 			t.Run(mode+"/"+scenario, func(t *testing.T) {

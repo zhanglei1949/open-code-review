@@ -97,7 +97,7 @@
     "name": "zvec_grep_rg",
     "definition": {
       "name": "zvec_grep_rg",
-      "description": "Search the checkout for text, regular expressions or symbol references. Returns matching lines with paths and line numbers. Up to 200 matches or files and 32 KiB. Narrow the path or pattern if truncated.",
+      "description": "Search the checkout for text, regular expressions or symbol references. Use -n to include line numbers. Up to 200 output lines and 32 KiB. Narrow the path or pattern if truncated.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -105,7 +105,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000,
-            "description": "One rg command with repository-relative paths, e.g. rg -n -F -g '*.go' -- 'retryDelay' src | head -40. Supports -w, -i, -C and --files. Parsed without a shell. Only a trailing | head -N pipe is supported. Omit -l, -c, -o and --json."
+            "description": "One rg command with repository-relative paths, e.g. rg -n -F -g '*.go' -- 'retryDelay' src | head -40. Search is recursive by default. Use -n for line numbers, -F for literals, -l or -il to list matching files, --files to list paths, -g for globs, -o for matched text and -c for counts. -r replaces matched text, so use -n instead of -rn for source evidence. Use -- only after all options. No shell or chained commands. A trailing | head -N or | head -n N stops the search early."
           }
         },
         "required": [

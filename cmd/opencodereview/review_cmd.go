@@ -252,8 +252,8 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
 	}
 	defer closeReviewMCPClients(mcpClients)
 
-	mainToolDefs = mcp.AvailableZGTools(mainToolDefs, tools)
-	planToolDefs = mcp.AvailableZGTools(planToolDefs, tools)
+	mainToolDefs = tool.AvailableZGTools(mainToolDefs, tools)
+	planToolDefs = tool.AvailableZGTools(planToolDefs, tools)
 	mcpToolDefs := mcp.CollectToolDefs(mcpClients, tools)
 	planToolDefs = append(planToolDefs, mcpToolDefs...)
 	mainToolDefs = append(mainToolDefs, mcpToolDefs...)
