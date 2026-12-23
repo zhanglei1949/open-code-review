@@ -387,11 +387,12 @@ the ELF architecture, and the pinned model checksums.
 
 To prepare the Linux package, run `make zg-linux-amd64-bundle` in the ZG
 manylinux amd64 builder with glibc 2.28. Set `ZG_SOURCE` to the pinned ZG
-checkout and `ZG_MODEL_DIR` to the model revision directory. The target
-audits the executable and libraries against the same glibc baseline. Publish
-`zg-linux-amd64.tar.gz` to the public [ZG fork](https://github.com/zhanglei1949/zvec-grep)
-as a release asset under the tag `ocr-zg-<ZG commit>`, using the full commit
-from `scripts/stage-zg.sh`. After validating the package, commit its generated SHA256 to
+checkout from [`codex/ocr-converged-eval`](https://github.com/zhanglei1949/zvec-grep/tree/codex/ocr-converged-eval)
+and `ZG_MODEL_DIR` to the model revision directory. Use the full source commit
+recorded in `scripts/stage-zg.sh`. The build applies `scripts/zg-stdio-direct.patch`
+to a temporary copy and audits the executable and libraries against the same
+glibc baseline. Publish `zg-linux-amd64.tar.gz` to the public ZG fork as a release
+asset under the tag `ocr-zg-<ZG commit>-stdio-v1`. Commit its generated SHA256 to
 `scripts/zg-linux-amd64.sha256`. Default Linux builds require this checked-in
 digest. With the same source and model inputs, `make build` can stage from
 source in the Linux builder or on matching macOS.

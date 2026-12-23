@@ -9,12 +9,13 @@ model_dir=${2-}
 goos=${3:?Missing GOOS}
 goarch=${4:?Missing GOARCH}
 archive_output=${5-}
-revision=1d241249357886bcae8671a9330e49958951c6cd
+source_ref=codex/ocr-converged-eval
+revision=91f111949a3e8243a7fcaaea366678a4e2642cbd
 model_revision=e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b
 archive=zg-linux-amd64.tar.gz
 checksum_lock=scripts/zg-linux-amd64.sha256
 glibc_baseline=2.28
-archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision/$archive"
+archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-stdio-v1/$archive"
 
 cd "$(dirname "$0")/.."
 case "$goos/$goarch" in
@@ -67,26 +68,36 @@ stage_from_source() {
     actual=$(git -C "$source_dir" rev-parse HEAD)
     status=$(git -C "$source_dir" status --porcelain)
     if [[ "$actual" != "$revision" || -n "$status" ]]; then
-        echo "ZG_SOURCE must be a clean checkout of $revision" >&2
+        echo "ZG_SOURCE must be a clean checkout of $revision from $source_ref" >&2
         return 1
     fi
     cp "$model_dir/model.safetensors" "$staging/$model_cache/model.safetensors"
     cp "$model_dir/tokenizer/tokenizer.json" "$staging/$model_cache/tokenizer/tokenizer.json"
+
+    # Apply OCR's transport change to an exported tree so the pinned checkout
+    # and its retrieval code remain the source of record.
+    source_dir=$(cd "$source_dir" && pwd -P)
+    local patched_source="$PWD/$scratch/source"
+    local target="$source_dir/rust/target"
+    mkdir "$patched_source"
+    git -C "$source_dir" archive "$revision" | tar -xf - -C "$patched_source"
+    git -C "$patched_source" init -q
+    git -C "$patched_source" apply --whitespace=error "$PWD/scripts/zg-stdio-direct.patch"
     (
-        cd "$source_dir/rust"
-        CARGO_TARGET_DIR="$PWD/target" cargo build --locked --package zg --profile "$profile"
+        cd "$patched_source/rust"
+        CARGO_TARGET_DIR="$target" cargo build --locked --package zg --profile "$profile"
     )
-    local build="$source_dir/rust/target/$output"
+    local build="$target/$output"
     cp "$build/zg" "$staging/zg"
     for library in "${libraries[@]}"; do
         cp -L "$build/$library" "$staging/$library"
     done
-    cp "$source_dir/LICENSE" "$staging/licenses/zvec-grep-LICENSE"
+    cp "$patched_source/LICENSE" "$staging/licenses/zvec-grep-LICENSE"
     for notice in "${notices[@]}"; do
         cp "$build/licenses/$notice" "$staging/licenses/$notice"
     done
     if [[ "$goos/$goarch" == linux/amd64 ]]; then
-        python3 "$source_dir/rust/scripts/check-glibc.py" "$staging" --max "$glibc_baseline"
+        python3 "$patched_source/rust/scripts/check-glibc.py" "$staging" --max "$glibc_baseline"
     fi
 }
 

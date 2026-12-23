@@ -1,0 +1,125 @@
+diff --git a/rust/crates/zg-cli/src/lib.rs b/rust/crates/zg-cli/src/lib.rs
+--- a/rust/crates/zg-cli/src/lib.rs
++++ b/rust/crates/zg-cli/src/lib.rs
+@@ -809,6 +809,8 @@ pub enum ServerAction {
+     Status(ServerStatusArgs),
+     #[command(hide = true)]
+     Run(ServerStartArgs),
++    #[command(hide = true)]
++    StdioDirect,
+ }
+
+ #[derive(Clone, Debug, Args)]
+@@ -919,6 +921,7 @@ pub enum IndexOperation {
+ #[derive(Debug)]
+ pub enum ServerPlan {
+     Stdio(ServerStartArgs),
++    StdioDirect,
+     On(ServerStartArgs),
+     Off(ServerStopArgs),
+     Status(ServerStatusArgs),
+@@ -1926,6 +1929,7 @@ fn server_plan(args: ServerArgs) -> Result<ServerPlan, CliError> {
+     let action = args.action.ok_or(CliError::MissingServerAction)?;
+     let run = matches!(action, ServerAction::Run(_));
+     match action {
++        ServerAction::StdioDirect => Ok(ServerPlan::StdioDirect),
+         ServerAction::On(mut child) | ServerAction::Run(mut child) => {
+             child.home = child.home.or(args.home);
+             child.token_file = child.token_file.or(args.token_file);
+diff --git a/rust/crates/zg-daemon/src/lib.rs b/rust/crates/zg-daemon/src/lib.rs
+--- a/rust/crates/zg-daemon/src/lib.rs
++++ b/rust/crates/zg-daemon/src/lib.rs
+@@ -31,7 +31,7 @@ pub use controller::{
+     DaemonStatus, ExternalDaemon, InstallationDaemon, server_status, start_server,
+     stop_server_with_token,
+ };
+-pub use stdio::run_stdio_bridge;
++pub use stdio::{run_stdio_bridge, run_stdio_direct};
+ use thiserror::Error;
+ use zg_engine::ErrorReport;
+ use zg_engine::ZvecGrep;
+diff --git a/rust/crates/zg-daemon/src/stdio.rs b/rust/crates/zg-daemon/src/stdio.rs
+--- a/rust/crates/zg-daemon/src/stdio.rs
++++ b/rust/crates/zg-daemon/src/stdio.rs
+@@ -1,8 +1,8 @@
+-use std::{collections::VecDeque, path::Path, time::Duration};
++use std::{collections::VecDeque, path::Path, sync::Arc, time::Duration};
+
+ use futures::{FutureExt, future::BoxFuture};
+ use rmcp::{
+-    RoleClient, RoleServer,
++    RoleClient, RoleServer, ServiceExt,
+     transport::{
+         Transport,
+         async_rw::AsyncRwTransport,
+@@ -12,6 +12,8 @@ use rmcp::{
+     },
+ };
+ use tracing::warn;
++use zg_engine::ZvecGrep;
++use zg_transport_mcp::ZvecGrepMcpServer;
+
+ use crate::{
+     DaemonError, DaemonStatus, ServerConfig, http_client::LoopbackHttpClient, server_status,
+@@ -20,6 +22,27 @@ use crate::{
+
+ const DAEMON_MONITOR_INTERVAL: Duration = Duration::from_secs(2);
+
++/// Serves the agent toolset on the owning process's pipes.
++///
++/// # Errors
++/// Returns MCP initialization or service task failures.
++pub async fn run_stdio_direct() -> Result<(), DaemonError> {
++    let engine = Arc::new(ZvecGrep::new());
++    let server = ZvecGrepMcpServer::agent_direct(Arc::clone(&engine));
++    let result = match server.serve(rmcp::transport::stdio()).await {
++        Ok(service) => service
++            .waiting()
++            .await
++            .map(|_| ())
++            .map_err(|error| DaemonError::McpBridge(format!("direct stdio MCP task: {error}"))),
++        Err(error) => Err(DaemonError::McpBridge(format!(
++            "initialize direct stdio MCP: {error}"
++        ))),
++    };
++    engine.close();
++    result
++}
++
+ /// Starts or reuses the resident daemon, then transparently relays MCP between
+ /// stdin/stdout and the daemon's Streamable HTTP endpoint.
+ ///
+diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
+--- a/rust/crates/zg/src/main.rs
++++ b/rust/crates/zg/src/main.rs
+@@ -235,8 +235,11 @@
+ fn execute_plan_with_runtime(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
+     let runtime = Builder::new_multi_thread().enable_all().build()?;
+-    let stdio_bridge = matches!(&plan, CliPlan::Server(ServerPlan::Stdio(_)));
++    let uses_stdio = matches!(
++        &plan,
++        CliPlan::Server(ServerPlan::Stdio(_) | ServerPlan::StdioDirect)
++    );
+     let result = runtime.block_on(Box::pin(execute_plan(plan)));
+-    if stdio_bridge {
++    if uses_stdio {
+         // Tokio's blocking stdin read cannot be cancelled. Once the relay ends,
+         // exit without waiting for a client that is itself waiting for our EOF.
+         runtime.shutdown_background();
+@@ -277,7 +280,7 @@ fn may_initialize_metal(plan: &CliPlan) -> bool {
+             mode, operation, ..
+         } => *mode != ClientMode::Server && matches!(operation, IndexOperation::Build(_)),
+         // A launcher or stdio bridge starts a separate server-run process.
+-        CliPlan::Server(ServerPlan::Run(_)) => true,
++        CliPlan::Server(ServerPlan::Run(_) | ServerPlan::StdioDirect) => true,
+         CliPlan::Server(
+             ServerPlan::Stdio(_) | ServerPlan::On(_) | ServerPlan::Off(_) | ServerPlan::Status(_),
+         )
+@@ -1438,6 +1441,7 @@ fn protocol_mismatch(expected: &str) -> Box<dyn Error> {
+
+ async fn execute_server_plan(plan: ServerPlan) -> Result<(), Box<dyn Error>> {
+     match plan {
++        ServerPlan::StdioDirect => zg_daemon::run_stdio_direct().await?,
+         ServerPlan::Stdio(args) => {
+             let config = server_config(args)?;
+             let executable = std::env::current_exe()?;
