@@ -5,17 +5,15 @@
 set -euo pipefail
 
 source_dir=${1-}
-model_dir=${2-}
-goos=${3:?Missing GOOS}
-goarch=${4:?Missing GOARCH}
-archive_output=${5-}
+goos=${2:?Missing GOOS}
+goarch=${3:?Missing GOARCH}
+archive_output=${4-}
 source_ref=codex/ocr-converged-eval
 revision=91f111949a3e8243a7fcaaea366678a4e2642cbd
-model_revision=e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b
 archive=zg-linux-amd64.tar.gz
 checksum_lock=scripts/zg-linux-amd64.sha256
 glibc_baseline=2.28
-archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-stdio-v1/$archive"
+archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-stdio-v3/$archive"
 
 cd "$(dirname "$0")/.."
 case "$goos/$goarch" in
@@ -37,14 +35,12 @@ esac
 scratch=$(mktemp -d "${payload}.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 staging="$scratch/payload"
-model_cache="models/model2vec/minishlab--potion-code-16M-v2/$model_revision"
 notices=(onnxruntime-LICENSE onnxruntime-ThirdPartyNotices.txt pdfium-ThirdPartyNotices.txt)
-files=(zg "${libraries[@]}" "$model_cache/model.safetensors" "$model_cache/tokenizer/tokenizer.json"
-       licenses/zvec-grep-LICENSE)
+files=(zg "${libraries[@]}" licenses/zvec-grep-LICENSE)
 for notice in "${notices[@]}"; do
     files+=("licenses/$notice")
 done
-mkdir -p "$staging/$model_cache/tokenizer" "$staging/licenses"
+mkdir -p "$staging/licenses"
 
 if command -v sha256sum >/dev/null; then
     sha256=(sha256sum)
@@ -54,7 +50,6 @@ fi
 
 stage_from_source() {
     : "${source_dir:?Set ZG_SOURCE to the pinned zvec-grep checkout}"
-    : "${model_dir:?Set ZG_MODEL_DIR to the pinned Model2Vec artifact directory}"
     case "$(uname -s)/$(uname -m):$goos/$goarch" in
         Linux/x86_64:linux/amd64|Darwin/arm64:darwin/arm64|Darwin/x86_64:darwin/amd64) ;;
         *) echo "Building ZG from source requires a matching host for $goos/$goarch" >&2; return 1 ;;
@@ -71,11 +66,8 @@ stage_from_source() {
         echo "ZG_SOURCE must be a clean checkout of $revision from $source_ref" >&2
         return 1
     fi
-    cp "$model_dir/model.safetensors" "$staging/$model_cache/model.safetensors"
-    cp "$model_dir/tokenizer/tokenizer.json" "$staging/$model_cache/tokenizer/tokenizer.json"
 
-    # Apply OCR's transport change to an exported tree so the pinned checkout
-    # and its retrieval code remain the source of record.
+    # Apply OCR's source-only MCP patch without modifying the pinned checkout.
     source_dir=$(cd "$source_dir" && pwd -P)
     local patched_source="$PWD/$scratch/source"
     local target="$source_dir/rust/target"
@@ -132,7 +124,7 @@ stage_from_package() {
     done
 }
 
-if [[ -n "$source_dir$model_dir$archive_output" || "$goos/$goarch" != linux/amd64 ]]; then
+if [[ -n "$source_dir$archive_output" || "$goos/$goarch" != linux/amd64 ]]; then
     stage_from_source
 else
     stage_from_package
@@ -154,14 +146,6 @@ if [[ "$goos/$goarch" == linux/amd64 ]]; then
         fi
     done
 fi
-
-(
-    cd "$staging/$model_cache"
-    "${sha256[@]}" -c <<'CHECKSUMS'
-75cf7a6c2171b230ad19b1e7d8e0b1aee86da5a02af8e7cacedd9921d227623c  model.safetensors
-107bbdcbad4bff1d299b7a4c3a2fb17c52890688b7dd0e4c9deab79d3c4f3d45  tokenizer/tokenizer.json
-CHECKSUMS
-)
 
 if [[ -n "$archive_output" ]]; then
     mkdir -p "$(dirname "$archive_output")"

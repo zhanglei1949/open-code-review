@@ -4,7 +4,7 @@ sidebar:
   order: 9
 ---
 
-Review has five core tools and four built-in ZG tools when a compatible ZG
+Review has five core tools and two built-in ZG tools when a compatible ZG
 backend is available. The schemas live in `internal/config/toolsconfig/tools.json`.
 
 ## Tool availability per phase
@@ -31,10 +31,8 @@ The default diff-review selections are:
 | `file_read`      | ✓    | ✓    | Read a slice of a file from the selected comparison side. |
 | `file_read_diff` | ✓    | ✓    | Read another file's diff to confirm a cross-file concern. |
 | `file_find`      | ✓    | ✓    | Locate files by filename keyword.                         |
-| `find_definition` | ✓    | ✓    | Locate symbol definitions and signatures. |
-| `semantic_search` | ✓    | ✓    | Find code by behavior or intent. |
-| `caller`          | ✓    | ✓    | Find incoming call sites. |
-| `callee`          | ✓    | ✓    | Find calls made by a symbol. |
+| `zvec_grep_rg` | ✓ | ✓ | Find text, regular expressions and references. |
+| `zvec_grep_find_definition` | ✓ | ✓ | Locate symbol definitions and signatures. |
 
 Plan lists context tools for reference. Main can call them to verify issues
 in the current diff. A finding must still be observable in that diff.
@@ -379,47 +377,48 @@ Returns up to **100** matches. Narrow the filename keyword to see fewer results.
 
 ## Built-in ZG tools
 
-For Linux amd64, `make build` downloads the pinned ZG package and embeds the
-executable, shared libraries, and local embedding model into `dist/opencodereview`.
-`make build-linux-amd64` uses the same package and writes
-`dist/opencodereview-linux-amd64`. The build verifies the archive checksum,
-the ELF architecture, and the pinned model checksums.
+For commit and range reviews, OCR verifies that the checkout is clean and
+matches the reviewed head. It extracts the embedded ZG executable and shared
+libraries to a private directory, starts a direct stdio MCP child, then closes
+the child and removes the directory when the review ends. Neither tool requires
+OCR to build an index or download an embedding model. Both read the checked-out
+source directly and skip index discovery in the repository and its ancestors.
 
-To prepare the Linux package, run `make zg-linux-amd64-bundle` in the ZG
-manylinux amd64 builder with glibc 2.28. Set `ZG_SOURCE` to the pinned ZG
-checkout from [`codex/ocr-converged-eval`](https://github.com/zhanglei1949/zvec-grep/tree/codex/ocr-converged-eval)
-and `ZG_MODEL_DIR` to the model revision directory. Use the full source commit
-recorded in `scripts/stage-zg.sh`. The build applies `scripts/zg-stdio-direct.patch`
-to a temporary copy and audits the executable and libraries against the same
-glibc baseline. Publish `zg-linux-amd64.tar.gz` to the public ZG fork as a release
-asset under the tag `ocr-zg-<ZG commit>-stdio-v1`. Commit its generated SHA256 to
-`scripts/zg-linux-amd64.sha256`. Default Linux builds require this checked-in
-digest. With the same source and model inputs, `make build` can stage from
-source in the Linux builder or on matching macOS.
+- `zvec_grep_rg` takes one command, for example
+  `{"command":"rg -n -F -g '*.go' -- 'retryDelay' src"}`. ZG parses the command
+  without a shell. Use repository-relative paths and an optional trailing
+  `| head -N` to request fewer results. OCR returns up to 200 matches or files
+  and 32 KiB per call. When output is truncated, narrow the path or pattern.
+- `zvec_grep_find_definition` takes a symbol and optional ordered path filters,
+  for example `{"symbol":"Store.get","globs":["src/**","!**/tests/**"]}`.
+  ZG checks syntax in up to 128 candidate files of at most 2 MiB each.
+  Narrow the globs if ZG reports an incomplete scan.
 
-For a commit or range review, the embedded build requires a clean checkout
-at the reviewed head. OCR builds a graph-enabled index in a private directory
-before registering the tools. The embedded ZG process serves MCP on its own
-stdio, without a listener or a background daemon. OCR closes the process and
-removes the directory at the end of the review.
+OCR supplies the repository root for both tools. Use `file_read` for the old
+side of a comparison. OCR omits ZG tools for captured workspace snapshots.
 
-Set `OCR_ZG_BINARY` to use an external ZG executable or set it to an empty string
-to disable the tools. Scan and builds without the embedded backend can also
-use `zg` on PATH. External backends need a matching, prebuilt index and must
-provide all four tools in the agent MCP toolset. OCR omits ZG tools for a
-captured workspace snapshot.
+Set `OCR_ZG_BINARY` to an empty string to disable the tools or to the path of
+a ZG executable built with this branch's patch. Builds without embedded ZG
+can also use a patched `zg` on PATH. External binaries must support
+`--server stdio-source` so that the same source-only policy applies.
 
-- `find_definition` takes a symbol such as `{"symbol":"Store.get"}` and
-  returns matching source ranges and available signatures without graph edges.
-- `semantic_search` accepts a query such as `{"query":"retry delay after throttling","globs":["src/**"]}`.
-  Set `preview` to `full` to read complete indexed entities.
-- `caller` and `callee` take a symbol and require a graph-enabled index.
-  Missing edges can mean the indexer could not resolve a call.
+### Packaging ZG
 
-All four tools accept ordered repository-relative `globs`. For symbol
-lookups these filter definitions. Search and call lookups accept a `limit`
-from 1 to 50. OCR fixes the repository root and disables search auto-update.
-Use `file_read` for an old-side comparison.
+On Linux amd64, `make build` requires the pinned package and its SHA256 in
+`scripts/zg-linux-amd64.sha256`. It checks the archive digest and ELF architecture
+before embedding the files into `dist/opencodereview`. `make build-linux-amd64`
+uses the same package and writes `dist/opencodereview-linux-amd64`.
+
+To prepare the package, set `ZG_SOURCE` to a clean checkout of
+[`codex/ocr-converged-eval`](https://github.com/zhanglei1949/zvec-grep/tree/codex/ocr-converged-eval)
+at the commit pinned in `scripts/stage-zg.sh`. Run `make zg-linux-amd64-bundle`
+in the ZG manylinux amd64 builder with glibc 2.28. The build applies
+`scripts/zg-stdio-direct.patch` to a temporary source copy and audits the
+executable and libraries against the same glibc baseline. Publish
+`zg-linux-amd64.tar.gz` to the public ZG fork under the release tag
+`ocr-zg-<ZG commit>-stdio-v3` and commit its verified digest to the checksum file.
+With `ZG_SOURCE` set, `make build` can also stage from source on matching
+macOS or in the Linux builder.
 
 ## Tool execution & errors
 

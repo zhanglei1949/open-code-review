@@ -15,7 +15,7 @@ func TestLoadDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load default tools: %v", err)
 	}
-	expected := []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find", "context_read", "submit_analysis"}
+	expected := []string{"task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find", "context_read", "submit_analysis"}
 	if len(tools) != len(expected) {
 		t.Fatalf("got %d tools, want %d", len(tools), len(expected))
 	}
@@ -159,7 +159,7 @@ func TestResolveDeduplicatesReferencesInFirstOccurrenceOrder(test *testing.T) {
 	}{
 		{"adjacent", []string{"file_read", "file_read"}, []string{"file_read"}},
 		{"separated", []string{"file_find", "task_done", "file_find", "file_read", "task_done"}, []string{"file_find", "task_done", "file_read"}},
-		{"all repeated", []string{"semantic_search", "semantic_search", "semantic_search"}, []string{"semantic_search"}},
+		{"all repeated", []string{"zvec_grep_rg", "zvec_grep_rg", "zvec_grep_rg"}, []string{"zvec_grep_rg"}},
 	}
 	for _, scenario := range cases {
 		test.Run(scenario.name, func(test *testing.T) {

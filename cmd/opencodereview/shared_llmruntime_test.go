@@ -427,10 +427,10 @@ func TestLoadToolDefsFromTaskTemplates(test *testing.T) {
 		selection []string
 		want      []string
 	}{
-		{"review main", reviewTemplate.MainTask.Tools, []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"}},
-		{"review plan references", reviewTemplate.PlanTask.ToolReferences, []string{"find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"}},
+		{"review main", reviewTemplate.MainTask.Tools, []string{"task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"}},
+		{"review plan references", reviewTemplate.PlanTask.ToolReferences, []string{"zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"}},
 		{"review plan calls", reviewTemplate.PlanTask.Tools, nil},
-		{"scan main", scanTemplate.MainTask.Tools, []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_find"}},
+		{"scan main", scanTemplate.MainTask.Tools, []string{"task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_find"}},
 		{"scan plan calls", scanTemplate.PlanTask.Tools, nil},
 		{"scan plan references", scanTemplate.PlanTask.ToolReferences, nil},
 		{"explicit order", []string{"file_find", "task_done"}, []string{"file_find", "task_done"}},

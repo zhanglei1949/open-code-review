@@ -18,7 +18,7 @@ func TestComparisonToolDefinitions(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	names := []string{"task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"}
+	names := []string{"task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"}
 	base, err := Resolve(entries, names)
 	if err != nil {
 		test.Fatal(err)
@@ -101,7 +101,7 @@ func TestWorkspaceToolDefinitions(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	base, err := Resolve(entries, []string{"file_read", "file_find", "find_definition", "semantic_search", "caller", "callee", "file_read_diff", "task_done"})
+	base, err := Resolve(entries, []string{"file_read", "file_find", "zvec_grep_rg", "zvec_grep_find_definition", "file_read_diff", "task_done"})
 	if err != nil {
 		test.Fatal(err)
 	}

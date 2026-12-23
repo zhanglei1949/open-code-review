@@ -29,7 +29,7 @@ func TestComparisonPlanningReferences(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	base, err := toolsconfig.Resolve(entries, []string{"find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"})
+	base, err := toolsconfig.Resolve(entries, []string{"zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"})
 	if err != nil {
 		test.Fatal(err)
 	}

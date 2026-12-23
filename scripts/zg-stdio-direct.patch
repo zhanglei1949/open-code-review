@@ -1,28 +1,28 @@
 diff --git a/rust/crates/zg-cli/src/lib.rs b/rust/crates/zg-cli/src/lib.rs
 --- a/rust/crates/zg-cli/src/lib.rs
 +++ b/rust/crates/zg-cli/src/lib.rs
-@@ -809,6 +809,8 @@ pub enum ServerAction {
+@@ -759,6 +759,8 @@ pub enum ServerAction {
      Status(ServerStatusArgs),
      #[command(hide = true)]
      Run(ServerStartArgs),
 +    #[command(hide = true)]
-+    StdioDirect,
++    StdioSource,
  }
 
  #[derive(Clone, Debug, Args)]
-@@ -919,6 +921,7 @@ pub enum IndexOperation {
+@@ -866,6 +868,7 @@ pub enum IndexOperation {
  #[derive(Debug)]
  pub enum ServerPlan {
      Stdio(ServerStartArgs),
-+    StdioDirect,
++    StdioSource,
      On(ServerStartArgs),
      Off(ServerStopArgs),
      Status(ServerStatusArgs),
-@@ -1926,6 +1929,7 @@ fn server_plan(args: ServerArgs) -> Result<ServerPlan, CliError> {
+@@ -1793,6 +1796,7 @@ fn server_plan(args: ServerArgs) -> Result<ServerPlan, CliError> {
      let action = args.action.ok_or(CliError::MissingServerAction)?;
      let run = matches!(action, ServerAction::Run(_));
      match action {
-+        ServerAction::StdioDirect => Ok(ServerPlan::StdioDirect),
++        ServerAction::StdioSource => Ok(ServerPlan::StdioSource),
          ServerAction::On(mut child) | ServerAction::Run(mut child) => {
              child.home = child.home.or(args.home);
              child.token_file = child.token_file.or(args.token_file);
@@ -65,13 +65,13 @@ diff --git a/rust/crates/zg-daemon/src/stdio.rs b/rust/crates/zg-daemon/src/stdi
 
  const DAEMON_MONITOR_INTERVAL: Duration = Duration::from_secs(2);
 
-+/// Serves the agent toolset on the owning process's pipes.
++/// Serves OCR's source tools on the owning process's pipes.
 +///
 +/// # Errors
 +/// Returns MCP initialization or service task failures.
 +pub async fn run_stdio_direct() -> Result<(), DaemonError> {
 +    let engine = Arc::new(ZvecGrep::new());
-+    let server = ZvecGrepMcpServer::agent_direct(Arc::clone(&engine));
++    let server = ZvecGrepMcpServer::ocr_direct(Arc::clone(&engine));
 +    let result = match server.serve(rmcp::transport::stdio()).await {
 +        Ok(service) => service
 +            .waiting()
@@ -89,16 +89,108 @@ diff --git a/rust/crates/zg-daemon/src/stdio.rs b/rust/crates/zg-daemon/src/stdi
  /// Starts or reuses the resident daemon, then transparently relays MCP between
  /// stdin/stdout and the daemon's Streamable HTTP endpoint.
  ///
+diff --git a/rust/crates/zg-engine/src/workspace/mod.rs b/rust/crates/zg-engine/src/workspace/mod.rs
+--- a/rust/crates/zg-engine/src/workspace/mod.rs
++++ b/rust/crates/zg-engine/src/workspace/mod.rs
+@@ -21,6 +21,10 @@ pub(crate) const CURRENT_INDEX_VERSION: u32 = 3;
+ pub(crate) fn find_nearest_workspace(
+     directory: &Path,
+ ) -> Result<Option<(PathBuf, WorkspaceLayout)>, EngineError> {
++    // OCR must read its checked-out revision even when an ancestor has an index.
++    if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
++        return Ok(None);
++    }
+     let config = crate::config::read()?;
+     let mut root = directory.to_path_buf();
+     loop {
+diff --git a/rust/crates/zg-transport-mcp/src/lib.rs b/rust/crates/zg-transport-mcp/src/lib.rs
+--- a/rust/crates/zg-transport-mcp/src/lib.rs
++++ b/rust/crates/zg-transport-mcp/src/lib.rs
+@@ -342,6 +342,15 @@ impl ZvecGrepMcpServer {
+         Self::build(engine, McpToolset::Agent, None)
+     }
+
++    #[must_use]
++    pub fn ocr_direct(engine: Arc<ZvecGrep>) -> Self {
++        let mut server = Self::build(engine, McpToolset::Full, None);
++        server.router.map.retain(|name, _| {
++            matches!(name.as_ref(), "zvec_grep_rg" | "zvec_grep_find_definition")
++        });
++        server
++    }
++
+     #[must_use]
+     pub fn agent_with_index_operations(
+         engine: Arc<ZvecGrep>,
+@@ -444,6 +453,9 @@ impl ZvecGrepMcpServer {
+
+     fn server_info(&self, client_name: Option<&str>) -> ServerInfo {
+         let instructions = match (client_name == Some("claude-code"), self.toolset) {
++            (_, McpToolset::Full) if self.status.is_none() => {
++                "Use zvec_grep_rg for text and zvec_grep_find_definition for symbols."
++            }
+             (true, McpToolset::Agent) => CLAUDE_AGENT_INSTRUCTIONS,
+             (true, McpToolset::Full) => CLAUDE_FULL_INSTRUCTIONS,
+             (_, McpToolset::Agent) => AGENT_INSTRUCTIONS,
+@@ -703,6 +715,13 @@ impl ZvecGrepMcpServer {
+             .into_request()
+             .map_err(|message| ErrorData::invalid_params(message, None))?;
+         let mut request = parsed.request;
++        if self.toolset == McpToolset::Full && self.status.is_none() {
++            const MAX_RESULTS: usize = 200;
++            let limit = request.limit.unwrap_or(MAX_RESULTS).min(MAX_RESULTS);
++            request.limit = Some(limit);
++            let per_file = &mut request.rg_options.max_count;
++            *per_file = Some(per_file.unwrap_or(limit).min(limit));
++        }
+         if parsed.files {
+             let limit = request.limit;
+             let mut options = files_options(request);
+@@ -2089,6 +2108,10 @@ fn absolute_root(value: &str) -> Result<PathBuf, String> {
+
+ fn validate_scoped_paths(root: &Path, paths: &[PathBuf], kind: &str) -> Result<(), String> {
+     for path in paths {
++        // Explicit file inputs bypass the walker's storage exclusions.
++        if path.iter().any(|part| part == ".zvec-grep") {
++            return Err(format!("{kind} must not point into ZG storage"));
++        }
+         if path
+             .components()
+             .any(|component| component == Component::ParentDir)
+diff --git a/rust/crates/zg-transport-mcp/src/rg_format.rs b/rust/crates/zg-transport-mcp/src/rg_format.rs
+--- a/rust/crates/zg-transport-mcp/src/rg_format.rs
++++ b/rust/crates/zg-transport-mcp/src/rg_format.rs
+@@ -19,7 +19,9 @@ pub(crate) fn files(reply: &FilesResult, limit: Option<usize>, null: bool) -> Ca
+     }
+     let mut content = vec![ContentBlock::text(paths)];
+     if count < reply.paths.len() {
+-        content.push(ContentBlock::text("More files were omitted by the explicit output bound. Remove or increase the trailing `head` bound to see them."));
++        content.push(ContentBlock::text(
++            "More files omitted. Narrow the path or glob.",
++        ));
+     }
+     content.extend(
+         reply
+@@ -69,7 +71,7 @@ pub(crate) fn format(reply: &ContextResult) -> String {
+         lines.extend(source(&file).into_iter().map(|text| format!("  {text}")));
+     }
+     if reply.coverage == ContextCoverage::RgTruncated {
+-        lines.push("\nMore matches were omitted by the explicit output bound. Remove or increase the trailing `head` bound to see them.".to_owned());
++        lines.push("\nMore matches omitted. Narrow the path or pattern.".to_owned());
+     }
+     lines.extend(zg_cli::rg_warnings(reply).map(|warning| format!("Warning: {warning}")));
+     lines.join("\n")
 diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
 --- a/rust/crates/zg/src/main.rs
 +++ b/rust/crates/zg/src/main.rs
-@@ -235,8 +235,11 @@
+@@ -234,9 +234,12 @@ fn run_with_tracing(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
+
  fn execute_plan_with_runtime(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
      let runtime = Builder::new_multi_thread().enable_all().build()?;
 -    let stdio_bridge = matches!(&plan, CliPlan::Server(ServerPlan::Stdio(_)));
 +    let uses_stdio = matches!(
 +        &plan,
-+        CliPlan::Server(ServerPlan::Stdio(_) | ServerPlan::StdioDirect)
++        CliPlan::Server(ServerPlan::Stdio(_) | ServerPlan::StdioSource)
 +    );
      let result = runtime.block_on(Box::pin(execute_plan(plan)));
 -    if stdio_bridge {
@@ -106,20 +198,19 @@ diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
          // Tokio's blocking stdin read cannot be cancelled. Once the relay ends,
          // exit without waiting for a client that is itself waiting for our EOF.
          runtime.shutdown_background();
-@@ -277,7 +280,7 @@ fn may_initialize_metal(plan: &CliPlan) -> bool {
-             mode, operation, ..
-         } => *mode != ClientMode::Server && matches!(operation, IndexOperation::Build(_)),
-         // A launcher or stdio bridge starts a separate server-run process.
--        CliPlan::Server(ServerPlan::Run(_)) => true,
-+        CliPlan::Server(ServerPlan::Run(_) | ServerPlan::StdioDirect) => true,
+@@ -282,6 +285,7 @@ fn may_initialize_metal(plan: &CliPlan) -> bool {
          CliPlan::Server(
              ServerPlan::Stdio(_) | ServerPlan::On(_) | ServerPlan::Off(_) | ServerPlan::Status(_),
          )
-@@ -1438,6 +1441,7 @@ fn protocol_mismatch(expected: &str) -> Box<dyn Error> {
++        | CliPlan::Server(ServerPlan::StdioSource)
+         | CliPlan::Rg(_)
+         | CliPlan::FindDefinition { .. }
+         | CliPlan::Relationships { .. }
+@@ -1439,6 +1443,7 @@ fn protocol_mismatch(expected: &str) -> Box<dyn Error> {
 
  async fn execute_server_plan(plan: ServerPlan) -> Result<(), Box<dyn Error>> {
      match plan {
-+        ServerPlan::StdioDirect => zg_daemon::run_stdio_direct().await?,
++        ServerPlan::StdioSource => zg_daemon::run_stdio_direct().await?,
          ServerPlan::Stdio(args) => {
              let config = server_config(args)?;
              let executable = std::env::current_exe()?;

@@ -94,84 +94,32 @@
     }
   },
   {
-    "name": "find_definition",
+    "name": "zvec_grep_rg",
     "definition": {
-      "name": "find_definition",
-      "description": "Find exact symbol definitions in the indexed checkout. Returns paths, line ranges and available signatures. Use file_read to inspect the body.",
+      "name": "zvec_grep_rg",
+      "description": "Search the checkout for text, regular expressions or symbol references. Returns matching lines with paths and line numbers. Up to 200 matches or files and 32 KiB. Narrow the path or pattern if truncated.",
       "parameters": {
         "type": "object",
         "properties": {
-          "symbol": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024,
-            "description": "Exact name, Class::method, Class.method, or ::name for a top-level definition."
-          },
-          "globs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
-          }
-        },
-        "required": [
-          "symbol"
-        ],
-        "additionalProperties": false
-      }
-    }
-  },
-  {
-    "name": "semantic_search",
-    "definition": {
-      "name": "semantic_search",
-      "description": "Search the indexed checkout by behavior or intent when the symbol or location is unknown. Include known identifiers in the query. Returns ranked source snippets.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "query": {
+          "command": {
             "type": "string",
             "minLength": 1,
             "maxLength": 4000,
-            "description": "Describe the behavior to locate."
-          },
-          "globs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50,
-            "description": "Maximum results."
-          },
-          "preview": {
-            "type": "string",
-            "enum": [
-              "short",
-              "full"
-            ],
-            "description": "Use full to read each complete indexed entity."
+            "description": "One rg command with repository-relative paths, e.g. rg -n -F -g '*.go' -- 'retryDelay' src | head -40. Supports -w, -i, -C and --files. Parsed without a shell. Only a trailing | head -N pipe is supported. Omit -l, -c, -o and --json."
           }
         },
         "required": [
-          "query"
+          "command"
         ],
         "additionalProperties": false
       }
     }
   },
   {
-    "name": "caller",
+    "name": "zvec_grep_find_definition",
     "definition": {
-      "name": "caller",
-      "description": "Find incoming calls to a known symbol in the indexed checkout. Returns callers and call sites. Unresolved calls can be missing.",
+      "name": "zvec_grep_find_definition",
+      "description": "Find definitions of a known symbol in the checkout. Returns paths, line ranges and available signatures. Source scans check up to 128 candidate files of at most 2 MiB each. Narrow globs or use zvec_grep_rg if incomplete.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -183,53 +131,13 @@
           },
           "globs": {
             "type": "array",
+            "maxItems": 128,
             "items": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 1024
             },
-            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50,
-            "description": "Maximum call sites per definition."
-          }
-        },
-        "required": [
-          "symbol"
-        ],
-        "additionalProperties": false
-      }
-    }
-  },
-  {
-    "name": "callee",
-    "definition": {
-      "name": "callee",
-      "description": "Find outgoing calls made by a known symbol in the indexed checkout. Returns callees and call sites. Unresolved calls can be missing.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024,
-            "description": "Exact name, Class::method, Class.method, or ::name for a top-level definition."
-          },
-          "globs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Ordered repository-relative path filters, e.g. [\"src/**\", \"!**/tests/**\"]. For symbols, filter definitions only."
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50,
-            "description": "Maximum call sites per definition."
+            "description": "Ordered repository-relative filters for definitions, e.g. [\"src/**\", \"!**/tests/**\"]."
           }
         },
         "required": [

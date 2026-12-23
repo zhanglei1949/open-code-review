@@ -20,7 +20,7 @@ func TestUnpackZG(t *testing.T) {
 	files := fstest.MapFS{
 		"zg-payload-linux-amd64/zg":                         {Data: []byte("executable")},
 		"zg-payload-linux-amd64/libzvec_c_api.so":           {Data: []byte("native library")},
-		"zg-payload-linux-amd64/models/model2vec/tokenizer": {Data: []byte("model data")},
+		"zg-payload-linux-amd64/licenses/zvec-grep-LICENSE": {Data: []byte("license")},
 	}
 	if err := unpackZG(zgBundle{files: files, root: "zg-payload-linux-amd64"}, dir); err != nil {
 		t.Fatal(err)
@@ -36,9 +36,9 @@ func TestUnpackZG(t *testing.T) {
 	if err != nil || string(library) != "native library" {
 		t.Fatalf("embedded library = %q, error = %v", library, err)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "models", "model2vec", "tokenizer"))
-	if err != nil || string(got) != "model data" {
-		t.Fatalf("embedded model = %q, error = %v", got, err)
+	got, err := os.ReadFile(filepath.Join(dir, "licenses", "zvec-grep-LICENSE"))
+	if err != nil || string(got) != "license" {
+		t.Fatalf("embedded license = %q, error = %v", got, err)
 	}
 }
 
@@ -60,6 +60,16 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	if err := checkZGCheckout(ctx, reader); err != nil {
 		t.Fatal(err)
 	}
+	storage := filepath.Join(dir, ".zvec-grep")
+	if err := os.Mkdir(storage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storage, "manifest.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkZGCheckout(ctx, reader); err != nil {
+		t.Fatalf("untracked ZG storage blocked review: %v", err)
+	}
 	reader.Ref = "different"
 	if err := checkZGCheckout(ctx, reader); err == nil {
 		t.Fatal("wrong revision accepted")
@@ -80,7 +90,7 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	if c, err := startZG(ctx, reader, reg); err != nil || c != nil {
 		t.Fatalf("disabled backend: started=%t, error=%v", c != nil, err)
 	}
-	defs, err := loadToolDefs([]string{"file_read", "find_definition", "semantic_search", "caller", "callee"})
+	defs, err := loadToolDefs([]string{"file_read", "zvec_grep_rg", "zvec_grep_find_definition"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 {
   "MAIN_TASK": {
-    "tools": ["task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_find"],
+    "tools": ["task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_find"],
     "messages": [
       {
         "role": "system",

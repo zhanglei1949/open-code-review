@@ -730,7 +730,7 @@ func TestPlanToolReferencesRemainReferenceOnly(test *testing.T) {
 	if !strings.Contains(content, formatToolDefs(references)) || strings.Contains(content, "{{plan_tools}}") {
 		test.Fatal("plan tool references were not rendered into the system prompt")
 	}
-	for _, name := range []string{"find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"} {
+	for _, name := range []string{"zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"} {
 		if !strings.Contains(content, "- **"+name+"**:") {
 			test.Errorf("missing plan reference %s", name)
 		}

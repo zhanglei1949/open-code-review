@@ -18,10 +18,8 @@ func TestOfName(t *testing.T) {
 		{"file_find", FileFind},
 		{"file_read_diff", FileReadDiff},
 		{"code_search", Unknown},
-		{"find_definition", FindDefinition},
-		{"semantic_search", SemanticSearch},
-		{"caller", Caller},
-		{"callee", Callee},
+		{"zvec_grep_rg", ZGRipgrep},
+		{"zvec_grep_find_definition", FindDefinition},
 		{"task_done", TaskDone},
 		{"context_read", ContextRead},
 		{"submit_analysis", SubmitAnalysis},
@@ -96,7 +94,7 @@ func TestRegistry_GetAfterFreeze(t *testing.T) {
 }
 
 func TestIsReserved(t *testing.T) {
-	reserved := []string{"unknown", "task_done", "code_comment", "file_read", "file_find", "file_read_diff", "find_definition", "semantic_search", "caller", "callee"}
+	reserved := []string{"unknown", "task_done", "code_comment", "file_read", "file_find", "file_read_diff", "zvec_grep_rg", "zvec_grep_find_definition"}
 	for _, name := range reserved {
 		if !IsReserved(name) {
 			t.Errorf("IsReserved(%q) = false, want true", name)
@@ -138,7 +136,7 @@ func TestDynamic_PanicsOnReserved(t *testing.T) {
 
 type dummyProvider struct{}
 
-func (d *dummyProvider) Tool() Tool { return SemanticSearch }
+func (d *dummyProvider) Tool() Tool { return ZGRipgrep }
 func (d *dummyProvider) Execute(_ context.Context, _ map[string]any) (string, error) {
 	return "result", nil
 }
@@ -148,9 +146,9 @@ func TestRegistry_ProviderInterface(t *testing.T) {
 	reg.Register(&dummyProvider{})
 	reg.Freeze()
 
-	p, ok := reg.Get("semantic_search")
+	p, ok := reg.Get("zvec_grep_rg")
 	if !ok {
-		t.Fatal("semantic_search not found")
+		t.Fatal("zvec_grep_rg not found")
 	}
 	result, err := p.Execute(context.Background(), nil)
 	if err != nil || result != "result" {

@@ -1,13 +1,13 @@
 {
   "MAIN_TASK": {
-    "tools": ["task_done", "code_comment", "find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"],
+    "tools": ["task_done", "code_comment", "zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"],
     "messages": [
       { "role": "system", "prompt_file": "main_task_system.md" },
       { "role": "user", "prompt_file": "main_task_user.md" }
     ]
   },
   "PLAN_TASK": {
-    "tool_references": ["find_definition", "semantic_search", "caller", "callee", "file_read", "file_read_diff", "file_find"],
+    "tool_references": ["zvec_grep_rg", "zvec_grep_find_definition", "file_read", "file_read_diff", "file_find"],
     "messages": [
       { "role": "system", "prompt_file": "plan_task_system.md" },
       { "role": "user", "prompt_file": "plan_task_user.md" }

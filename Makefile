@@ -35,8 +35,8 @@ define BUILD_OCR
 	goos="$$($(GO) env GOOS)"; \
 	goarch="$$($(GO) env GOARCH)"; \
 	set --; \
-	if [ "$$goos/$$goarch" = linux/amd64 ] || [ -n "$(strip $(ZG_SOURCE)$(ZG_MODEL_DIR))" ]; then \
-		bash scripts/stage-zg.sh "$(ZG_SOURCE)" "$(ZG_MODEL_DIR)" "$$goos" "$$goarch"; \
+	if [ "$$goos/$$goarch" = linux/amd64 ] || [ -n "$(strip $(ZG_SOURCE))" ]; then \
+		bash scripts/stage-zg.sh "$(ZG_SOURCE)" "$$goos" "$$goarch"; \
 		set -- -tags zg_embedded; \
 	fi; \
 	$(GO) build "$$@" -ldflags "$(2)" -o "$(3)" ./cmd/opencodereview
@@ -104,7 +104,7 @@ build-linux-amd64:
 	$(call BUILD_OCR,export GOOS=linux GOARCH=amd64 CGO_ENABLED=0;,$(RELEASE_LD_FLAGS),$(DIST_DIR)/$(BINARY_NAME)-linux-amd64)
 
 zg-linux-amd64-bundle:
-	@bash scripts/stage-zg.sh "$(ZG_SOURCE)" "$(ZG_MODEL_DIR)" linux amd64 "$(DIST_DIR)/zg-linux-amd64.tar.gz"
+	@bash scripts/stage-zg.sh "$(ZG_SOURCE)" linux amd64 "$(DIST_DIR)/zg-linux-amd64.tar.gz"
 
 build-linux-arm64:
 	$(call BUILD_PLATFORM,linux,arm64)
