@@ -202,7 +202,7 @@ func executeScanContext(ctx context.Context, opts scanOptions) (retErr error) {
 	}
 	tools := buildToolRegistry(rt.Collector, fileReader)
 
-	closeZG, err := startZG(ctx, fileReader, tools)
+	closeZG, err := startZG(ctx, fileReader, nil, tools)
 	if err != nil {
 		return fmt.Errorf("initialize built-in ZG tools: %w", err)
 	}

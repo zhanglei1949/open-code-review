@@ -223,23 +223,11 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
 	if err := validateResumeIdentity(ctx, cc, opts, rt, resumeState, codeTools); err != nil {
 		return err
 	}
-	withSides := toolsconfig.WithComparisonSides
-	if snapshot != nil {
-		withSides = toolsconfig.WithSnapshotSides
-	}
-	mainToolDefs, err = withSides(mainToolDefs)
-	if err != nil {
-		return err
-	}
-	planToolDefs, err = withSides(planToolDefs)
-	if err != nil {
-		return err
-	}
 	tools := buildToolRegistryWithCodeAccess(rt.Collector, codeTools.reader, codeTools.access)
 
 	var mcpClients []*mcp.Client
 	if snapshot == nil {
-		closeZG, err := startZG(ctx, codeTools.reader, tools)
+		closeZG, err := startZG(ctx, codeTools.reader, codeTools.access, tools)
 		if err != nil {
 			return fmt.Errorf("initialize built-in ZG tools: %w", err)
 		}
@@ -252,6 +240,20 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
 	}
 	defer closeReviewMCPClients(mcpClients)
 
+	withSides := toolsconfig.WithComparisonSides
+	if snapshot != nil {
+		withSides = toolsconfig.WithSnapshotSides
+	} else if tool.ZGSupportsSides(tools) {
+		withSides = toolsconfig.WithZGComparisonSides
+	}
+	mainToolDefs, err = withSides(mainToolDefs)
+	if err != nil {
+		return err
+	}
+	planToolDefs, err = withSides(planToolDefs)
+	if err != nil {
+		return err
+	}
 	mainToolDefs = tool.AvailableZGTools(mainToolDefs, tools)
 	planToolDefs = tool.AvailableZGTools(planToolDefs, tools)
 	mcpToolDefs := mcp.CollectToolDefs(mcpClients, tools)

@@ -4,8 +4,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -112,7 +114,7 @@ func TestZGCheckoutAndAvailability(t *testing.T) {
 	}
 	t.Setenv("OCR_ZG_BINARY", "")
 	reg := tool.NewRegistry()
-	if c, err := startZG(ctx, reader, reg); err != nil || c != nil {
+	if c, err := startZG(ctx, reader, nil, reg); err != nil || c != nil {
 		t.Fatalf("disabled backend: started=%t, error=%v", c != nil, err)
 	}
 	defs, err := loadToolDefs([]string{"file_read", "zvec_grep_rg", "zvec_grep_find_definition"})
@@ -207,7 +209,7 @@ func TestEmbeddedZGPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := tool.NewRegistry()
-	if err := tool.RegisterZG(ctx, reg, filepath.Join(home, "zg"), root, home); err != nil {
+	if err := tool.RegisterZG(ctx, reg, filepath.Join(home, "zg"), root, home, nil); err != nil {
 		t.Fatal(err)
 	}
 	rg, ok := reg.Get("zvec_grep_rg")
@@ -255,6 +257,181 @@ func TestEmbeddedZGPolicy(t *testing.T) {
 	} {
 		if got, err := rg.Execute(ctx, map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), "OCR") {
 			t.Errorf("%s: expected OCR policy rejection, got %q, %v", command, got, err)
+		}
+	}
+}
+
+func TestZGComparisonSides(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX CLI fixture")
+	}
+	ctx := t.Context()
+	repo := initResumeRepo(t)
+	commitFile(t, repo, "deleted.go", "package old\n", "base")
+	base := revParse(t, repo, "HEAD")
+	commitFile(t, repo, "deleted.go", "package unrelated\n", "advance from")
+	from := revParse(t, repo, "HEAD")
+	gitIn(t, repo, "checkout", "-q", "--detach", base)
+	gitIn(t, repo, "rm", "deleted.go")
+	commitFile(t, repo, ".gitignore", "ignored\n", "remove old file")
+	// Force a private export for new, so reusing its directory for old would fail.
+	if err := os.WriteFile(filepath.Join(repo, "ignored"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := prepareReviewCodeTools(ctx, analysisTestContext(t, repo), reviewOptions{from: from, to: "HEAD"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "zg")
+	script := `#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 0.3.1+ocr-cli-v6; exit; fi
+test "$OCR_ZG_SOURCE_ONLY" = 1
+test "$OCR_ZG_ROOT" = "$(pwd -P)"
+if [ -n "${OCR_ZG_REVISION-}" ]; then
+    test "$2" = --rev && test "$3" = "$OCR_ZG_REVISION" || exit 2
+    if [ "$1" = --find-definition ]; then echo "[commit $3]"; fi
+    git show "$3:deleted.go"
+else
+    test ! -e .git
+    test ! -e deleted.go
+fi
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OCR_ZG_BINARY", bin)
+	t.Setenv("OCR_ZG_REVISION", from)
+	reg := tool.NewRegistry()
+	closeZG, err := startZG(ctx, setup.reader, setup.access, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeZG()
+	if !tool.ZGSupportsSides(reg) {
+		t.Fatal("missing comparison support")
+	}
+	prefix := "SIDE: old\nREVISION: " + base + "\npackage old\n"
+	for _, tc := range []struct {
+		name       string
+		args       map[string]any
+		flag, rest string
+	}{
+		{"zvec_grep_rg", map[string]any{"command": "rg -n old deleted.go"}, "--rg", "--no-config\n-n\nold\ndeleted.go\n"},
+		{"zvec_grep_find_definition", map[string]any{"symbol": "--rev", "globs": []string{"*.go"}}, "--find-definition", "--preview\nnone\n--mode\ndirect\n--glob=*.go\n--\n--rev\n.\n"},
+	} {
+		p, _ := reg.Get(tc.name)
+		for _, side := range []string{"old", "new", "", "old"} {
+			want := tc.flag + "\n" + tc.rest
+			tc.args["side"] = side
+			if side == "old" {
+				want = prefix + tc.flag + "\n--rev\n" + base + "\n" + tc.rest
+			} else if side == "" {
+				delete(tc.args, "side")
+			}
+			got, err := p.Execute(ctx, tc.args)
+			if err != nil || got != want {
+				t.Fatalf("%s %q: %q, want %q, err %v", tc.name, side, got, want, err)
+			}
+		}
+		tc.args["side"] = "base"
+		if _, err := p.Execute(ctx, tc.args); err == nil {
+			t.Fatal("accepted invalid side")
+		}
+		tc.args["side"] = "old"
+		tc.args["rev"] = from
+		if _, err := p.Execute(ctx, tc.args); err == nil {
+			t.Fatal("accepted model revision")
+		}
+	}
+}
+
+func TestEmbeddedZGComparison(t *testing.T) {
+	if bundledZG == nil {
+		t.Skip("requires an embedded ZG payload")
+	}
+	repo := initResumeRepo(t)
+	for i := range 129 {
+		path := filepath.Join(repo, fmt.Sprintf("candidate%d.py", i))
+		if err := os.WriteFile(path, []byte("# CandidateOnly\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitFile(t, repo, "gone.go", "package main\nfunc OldOnly() {}\n", "base")
+	base := revParse(t, repo, "HEAD")
+	gitIn(t, repo, "rm", "gone.go")
+	gitIn(t, repo, "commit", "-qm", "delete")
+	ctx := t.Context()
+	setup, err := prepareReviewCodeTools(ctx, analysisTestContext(t, repo), reviewOptions{commit: "HEAD"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := unpackZG(*bundledZG, home); err != nil {
+		t.Fatal(err)
+	}
+	reg := tool.NewRegistry()
+	if err := tool.RegisterZG(ctx, reg, filepath.Join(home, "zg"), repo, home, setup.access); err != nil {
+		t.Fatal(err)
+	}
+	if !tool.ZGSupportsSides(reg) {
+		t.Fatal("embedded ZG must support --find-definition --rev")
+	}
+	for name, args := range map[string]map[string]any{
+		"zvec_grep_rg":              {"command": "rg -n OldOnly gone.go", "side": "old"},
+		"zvec_grep_find_definition": {"symbol": "OldOnly", "side": "old"},
+	} {
+		p, _ := reg.Get(name)
+		got, err := p.Execute(ctx, args)
+		if err != nil || !strings.HasPrefix(got, "SIDE: old\nREVISION: "+base+"\n") || !strings.Contains(got, "gone.go") || !strings.Contains(got, "OldOnly") {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+	}
+	rg, _ := reg.Get("zvec_grep_rg")
+	fd, _ := reg.Get("zvec_grep_find_definition")
+	for _, side := range []string{"new", "old"} {
+		prefix := ""
+		if side == "old" {
+			prefix = "SIDE: old\nREVISION: " + base + "\n"
+		}
+		for command, want := range map[string]string{
+			"rg -iq candidateonly candidate0.py": "Match found.",
+			"rg --quiet Absent candidate0.py":    "No matches.",
+		} {
+			got, err := rg.Execute(ctx, map[string]any{"side": side, "command": command})
+			if err != nil || got != prefix+want {
+				t.Errorf("%s %q: %q, %v", side, command, got, err)
+			}
+		}
+		for _, command := range []string{
+			"rg --files missing.py", "rg CandidateOnly *.py", "rg -m0 x missing.py",
+			"rg -q CandidateOnly candidate0.py missing.py",
+			"rg CandidateOnly candidate0.py missing.py | head -1",
+		} {
+			got, err := rg.Execute(ctx, map[string]any{"side": side, "command": command})
+			if err == nil || !strings.Contains(err.Error(), "exit status 2") || !strings.Contains(err.Error(), ".py") {
+				t.Errorf("%s %q: expected path error, got %q, %v", side, command, got, err)
+			}
+		}
+		args := map[string]any{"symbol": "CandidateOnly", "side": side}
+		got, err := fd.Execute(ctx, args)
+		if err != nil || !strings.Contains(got, "scan incomplete") || !strings.Contains(got, "zvec_grep_rg") || strings.Contains(got, "No matches.") || strings.Contains(got, "index") {
+			t.Errorf("%s incomplete scan: %q, %v", side, got, err)
+		}
+		args["globs"] = []string{"candidate0.py"}
+		got, err = fd.Execute(ctx, args)
+		if err != nil || strings.TrimSpace(got) != prefix+"No matches." {
+			t.Errorf("%s complete scan: %q, %v", side, got, err)
+		}
+	}
+	files, err := rg.Execute(ctx, map[string]any{"command": "rg --files gone.go", "side": "old"})
+	if err != nil || files != "SIDE: old\nREVISION: "+base+"\ngone.go\n" {
+		t.Errorf("expected a repository-relative old path: %q, %v", files, err)
+	}
+	for _, command := range []string{"rg --rev HEAD OldOnly", "rg --rev=HEAD OldOnly", "rg OldOnly ../", "rg OldOnly .git"} {
+		if got, err := rg.Execute(ctx, map[string]any{"command": command, "side": "old"}); err == nil {
+			t.Errorf("accepted %q: %q", command, got)
 		}
 	}
 }

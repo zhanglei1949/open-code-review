@@ -104,9 +104,9 @@ Scans retain their existing definitions, prompts, and default tool output format
 They do not expose `side` and reject it if supplied. Workspace reviews retain
 default tool output formats and add the optional side parameter.
 The shared `tools.json` catalog remains the source of the current-only
-definitions and does not declare `side`. During setup, comparison reviews use
-`WithComparisonSides` to derive their callable definitions and planning
-references from that catalog, adding `side` and updating the descriptions
+definitions and does not declare `side`. During setup, comparison reviews
+derive their callable definitions and planning references from that catalog,
+adding `side` and updating the descriptions
 without modifying the base definitions. Workspace reviews use `WithSnapshotSides`
 to describe their frozen old side and captured new side in callable definitions and
 planning references.
@@ -401,6 +401,9 @@ model.
   arrive, with a ceiling of 200 lines or 32 KiB. Debug logs and ignore
   warnings do not invalidate matches. Except in ripgrep's quiet mode
   (`-q`), a search error stops the search immediately with exit code 2.
+  A quiet hit returns "Match found." and a miss returns "No matches.".
+  Pass wildcards with `-g`. A missing path on either side is an error,
+  even if another operand matches.
   The `--no-messages` flag suppresses diagnostics but preserves failure.
   ZG validates parsed options and checkout-relative paths before reading
   search inputs. It rejects symlink traversal, revision searches, external
@@ -413,15 +416,35 @@ model.
   for example `{"symbol":"Store.get","globs":["src/**","!**/tests/**"]}`.
   OCR runs `zg --find-definition --mode direct`. ZG checks syntax in up to
   128 candidate files of at most 2 MiB each.
-  Narrow the globs if ZG reports an incomplete scan.
+  Start with the exact name (without arguments), qualify it with an owner
+  to disambiguate, or use `::get` for a top-level definition. Inspect the
+  implementation with `file_read` on the same side. Results include up to
+  10 locations and can include declarations. An incomplete scan cannot
+  rule out a definition. Narrow the globs or verify with `zvec_grep_rg`.
 
-OCR supplies the repository root for both tools. Use `file_read` for the old
-side of a comparison. OCR omits ZG tools for captured workspace snapshots.
+OCR supplies the repository root for both tools. During commit and range
+reviews, CLI v5 and v6 add the optional `side` parameter to both tools.
+Omit it or use "new" to search TARGET. Use "old" to search the frozen
+comparison base, including paths that have since been renamed or deleted.
+Use the returned relative paths with `file_read` on the same side.
+
+```json
+{"command":"rg -n 'retryDelay' src","side":"old"}
+{"symbol":"Store.get","globs":["src/**"],"side":"old"}
+```
+
+OCR supplies `--rev` with the resolved base commit. The command cannot
+select another revision. Old-side searches read Git objects in the original
+repository even when TARGET uses a private export. An empty base yields no
+matches. Scans have no `side` parameter. OCR omits ZG tools for captured
+workspace snapshots.
 
 Set `OCR_ZG_BINARY` to an empty string to disable the tools or to the path of
 a ZG executable built with this branch's patch. Builds without embedded ZG
-can also use a patched `zg` on PATH. OCR verifies that `zg --version` reports
-the `+ocr-cli-v4` suffix with `OCR_ZG_SOURCE_ONLY=1` before registration.
+can also use a patched `zg` on PATH. With `OCR_ZG_SOURCE_ONLY=1`,
+`zg --version` reports `+ocr-cli-v6` for the pinned build. An older
+`+ocr-cli-v4` binary searches TARGET only.
+Use `file_read` and `file_find` for old-side access with v4.
 
 ### Packaging ZG
 
@@ -431,14 +454,14 @@ before embedding the files into `dist/opencodereview`. `make build-linux-amd64`
 uses the same package and writes `dist/opencodereview-linux-amd64`.
 
 To prepare the package, set `ZG_SOURCE` to a clean checkout of
-[`codex/ocr-converged-eval`](https://github.com/zhanglei1949/zvec-grep/tree/codex/ocr-converged-eval)
+[`codex/find-definition-rev`](https://github.com/zhanglei1949/zvec-grep/tree/codex/find-definition-rev)
 at the commit pinned in `scripts/stage-zg.sh`. Run `make zg-linux-amd64-bundle`
 in the ZG manylinux amd64 builder with glibc 2.28. The build fetches the pinned
 `zvec-ai/ripgrep` revision, applies `scripts/zg-source-only.patch` to temporary
 copies of ZG and ripgrep, then audits the
 executable and libraries against the same glibc baseline. Publish
 `zg-linux-amd64.tar.gz` to the public ZG fork under the release tag
-`ocr-zg-<ZG commit>-cli-v4` and commit its verified digest to the checksum file.
+`ocr-zg-<ZG commit>-cli-v6` and commit its verified digest to the checksum file.
 With `ZG_SOURCE` set, `make build` can also stage from source on matching
 macOS or in the Linux builder.
 

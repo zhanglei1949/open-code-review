@@ -24,7 +24,7 @@ func TestComparisonToolDefinitions(test *testing.T) {
 		test.Fatal(err)
 	}
 	before, _ := json.Marshal(base)
-	derived, err := WithComparisonSides(base)
+	derived, err := WithZGComparisonSides(base)
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestComparisonToolDefinitions(test *testing.T) {
 		if original.Function.Name != updated.Name {
 			test.Fatal("tool order changed")
 		}
-		if updated.Name != "file_read" && updated.Name != "file_find" {
+		if updated.Name != "file_read" && updated.Name != "file_find" && updated.Name != "zvec_grep_rg" && updated.Name != "zvec_grep_find_definition" {
 			if !reflect.DeepEqual(original, derived[index]) {
 				test.Fatalf("unrelated tool changed: %s", updated.Name)
 			}
@@ -116,7 +116,7 @@ func TestWorkspaceToolDefinitions(test *testing.T) {
 	}
 	for index, definition := range workspace {
 		if index >= 2 {
-			if !reflect.DeepEqual(definition, base[index]) {
+			if !reflect.DeepEqual(definition, base[index]) || !reflect.DeepEqual(comparison[index], base[index]) {
 				test.Fatal("unrelated tool changed")
 			}
 			continue

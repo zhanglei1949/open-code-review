@@ -76,7 +76,7 @@ func zgCheckout(ctx context.Context, reader *tool.FileReader, runDir string) (st
 	return root, nil
 }
 
-func startZG(ctx context.Context, reader *tool.FileReader, reg *tool.Registry) (_ func(), retErr error) {
+func startZG(ctx context.Context, reader *tool.FileReader, access *tool.CodeAccess, reg *tool.Registry) (_ func(), retErr error) {
 	bin, configured := os.LookupEnv("OCR_ZG_BINARY")
 	useBundle := !configured && bundledZG != nil
 	if !configured && !useBundle {
@@ -111,7 +111,7 @@ func startZG(ctx context.Context, reader *tool.FileReader, reg *tool.Registry) (
 		}
 		bin = filepath.Join(runDir, "zg")
 	}
-	if err := tool.RegisterZG(ctx, reg, bin, root, runDir); err != nil {
+	if err := tool.RegisterZG(ctx, reg, bin, root, runDir, access); err != nil {
 		return nil, err
 	}
 	return func() {

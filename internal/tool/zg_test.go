@@ -56,19 +56,29 @@ esac
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 0.3.1+ocr-cli-v3\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterZG(ctx, reg, bin, root, home); err == nil || len(reg.providers) != 0 {
+	if err := RegisterZG(ctx, reg, bin, root, home, nil); err == nil || len(reg.providers) != 0 {
 		t.Fatal("outdated CLI policy accepted")
 	}
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterZG(ctx, reg, bin, root, home); err != nil {
+	access, err := NewComparisonCodeAccess(FileReader{Mode: ModeCommit, Ref: "new"}, FileReader{Mode: ModeEmpty})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := RegisterZG(ctx, reg, bin, root, home, access); err != nil {
+		t.Fatal(err)
+	}
+	if ZGSupportsSides(reg) {
+		t.Fatal("v4 cannot read historical definitions")
 	}
 	rg, ok := reg.Get("zvec_grep_rg")
 	def, found := reg.Get("zvec_grep_find_definition")
 	if !ok || !found || len(reg.providers) != 2 {
 		t.Fatalf("unexpected providers: %v", reg.providers)
+	}
+	if _, err := rg.Execute(ctx, map[string]any{"command": "rg target", "side": "old"}); err == nil {
+		t.Fatal("v4 accepted an old-side query")
 	}
 	got, err := rg.Execute(ctx, map[string]any{"command": "rg -il 'two words' target.rs"})
 	if err != nil || !strings.HasPrefix(got, "--rg\n") || !strings.HasSuffix(got, "-il\ntwo words\ntarget.rs\n") {
@@ -109,6 +119,23 @@ esac
 	cancel()
 	if _, err := rg.Execute(canceled, map[string]any{"command": "rg target"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+func TestZGEmptyComparison(t *testing.T) {
+	access, err := NewComparisonCodeAccess(FileReader{Mode: ModeCommit, Ref: "new"}, FileReader{Mode: ModeEmpty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, args := range map[Tool]map[string]any{
+		ZGRipgrep:      {"command": "rg test", "side": "old"},
+		FindDefinition: {"symbol": "test", "side": "old"},
+	} {
+		p := zgProvider{kind: kind, access: access}
+		got, err := p.Execute(t.Context(), args)
+		if err != nil || got != "SIDE: old\nSOURCE: empty-tree\nNo matches." || args["side"] != "old" {
+			t.Fatalf("%s: %q, %v, args %v", kind.Name(), got, err, args)
+		}
 	}
 }
 

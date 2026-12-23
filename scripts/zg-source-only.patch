@@ -1,7 +1,7 @@
 diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hiargs.rs
 --- a/ripgrep/crates/core/flags/hiargs.rs
 +++ b/ripgrep/crates/core/flags/hiargs.rs
-@@ -27,6 +27,100 @@ use crate::{
+@@ -27,6 +27,110 @@ use crate::{
      search::{PatternMatcher, Printer, SearchWorker, SearchWorkerBuilder},
  };
 
@@ -13,8 +13,14 @@ diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hia
 +        "OCR supports only rg searches and --files"
 +    );
 +    anyhow::ensure!(
-+        low.extra.revision.is_none() && !low.follow,
-+        "OCR does not allow --rev or --follow"
++        !low.follow,
++        "OCR does not allow --follow"
++    );
++    // Only OCR can select a revision. The native parser rejects repeated --rev.
++    let pinned = std::env::var_os("OCR_ZG_REVISION");
++    anyhow::ensure!(
++        low.extra.revision.as_deref().map(std::ffi::OsStr::new) == pinned.as_deref(),
++        "use side to select the OCR comparison revision"
 +    );
 +    anyhow::ensure!(
 +        low.pre.is_none() && !low.search_zip && low.hostname_bin.is_none(),
@@ -57,7 +63,7 @@ diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hia
 +
 +// Only operands remaining after pattern extraction are search roots.
 +// Explicit files bypass rg's recursive symlink and storage filters.
-+fn check_ocr_paths(inputs: &[InputSource]) -> anyhow::Result<()> {
++fn check_ocr_paths(inputs: &[InputSource], historical: bool) -> anyhow::Result<()> {
 +    for input in inputs {
 +        let InputSource::PositionalArgument(raw) = input else {
 +            anyhow::bail!("OCR requires positional paths");
@@ -86,6 +92,10 @@ diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hia
 +                    path.display()
 +                ),
 +            }
++            // A path deleted in TARGET can still exist in the pinned Git tree.
++            if historical {
++                continue;
++            }
 +            let metadata = current
 +                .symlink_metadata()
 +                .with_context(|| format!("checking {}", current.display()))?;
@@ -102,7 +112,7 @@ diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hia
  /// A high level representation of CLI arguments.
  ///
  /// The distinction between low and high level arguments is somewhat arbitrary
-@@ -281,7 +375,14 @@ impl HiArgs {
+@@ -281,7 +385,14 @@ impl HiArgs {
          }
 
          state.literal_dash |= low.extra.revision.is_some();
@@ -112,12 +122,12 @@ diff --git a/ripgrep/crates/core/flags/hiargs.rs b/ripgrep/crates/core/flags/hia
 +        }
          let patterns = Patterns::from_low_args(&mut state, &mut low)?;
 +        if ocr {
-+            check_ocr_paths(&low.inputs)?;
++            check_ocr_paths(&low.inputs, low.extra.revision.is_some())?;
 +        }
          let paths = Paths::from_low_args(&mut state, &patterns, &mut low)?;
 
          let binary = BinaryDetection::from_low_args(&state, &low);
-@@ -1020,6 +1121,10 @@ impl HiArgs {
+@@ -1020,6 +1131,10 @@ impl HiArgs {
              }
          }
          self.walk.configure(&mut builder);
@@ -151,6 +161,20 @@ diff --git a/ripgrep/crates/core/messages.rs b/ripgrep/crates/core/messages.rs
      }
  }
 
+diff --git a/ripgrep/crates/core/source.rs b/ripgrep/crates/core/source.rs
+--- a/ripgrep/crates/core/source.rs
++++ b/ripgrep/crates/core/source.rs
+@@ -75,6 +75,10 @@ impl Worker {
+
+ impl Plan {
+     fn revision_prefix(&self) -> Result<OsString> {
++        // OCR labels the whole response once. Paths must remain usable by file_read.
++        if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
++            return Ok(OsString::new());
++        }
+         let rev = self
+             .revision()
+             .ok_or_else(|| anyhow::anyhow!("expected a revision"))?;
 diff --git a/ripgrep/crates/ignore/src/dir.rs b/ripgrep/crates/ignore/src/dir.rs
 --- a/ripgrep/crates/ignore/src/dir.rs
 +++ b/ripgrep/crates/ignore/src/dir.rs
@@ -286,9 +310,9 @@ diff --git a/rust/crates/zg-engine/src/workspace/mod.rs b/rust/crates/zg-engine/
      let config = crate::config::read()?;
      let mut root = directory.to_path_buf();
      loop {
-diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
---- a/rust/crates/zg/src/main.rs
-+++ b/rust/crates/zg/src/main.rs
+diff --git a/rust/crates/zg-cli/src/main.rs b/rust/crates/zg-cli/src/main.rs
+--- a/rust/crates/zg-cli/src/main.rs
++++ b/rust/crates/zg-cli/src/main.rs
 @@ -95,6 +95,12 @@ fn main() -> ExitCode {
              if DAEMON_LOGGING.load(Ordering::Relaxed) {
                  tracing::error!(%error, "daemon failed");
@@ -308,7 +332,7 @@ diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
              warn();
 -            writeln!(zg_cli::stdout(), "{}", env!("CARGO_PKG_VERSION"))?;
 +            let suffix = if std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some() {
-+                "+ocr-cli-v4"
++                "+ocr-cli-v6"
 +            } else {
 +                ""
 +            };
@@ -316,3 +340,92 @@ diff --git a/rust/crates/zg/src/main.rs b/rust/crates/zg/src/main.rs
              return Ok(ExitCode::SUCCESS);
          }
          CliPlan::Install(args) if args.upgrade_installed => {
+diff --git a/rust/crates/zg-engine/pattern/src/revision/objects.rs b/rust/crates/zg-engine/pattern/src/revision/objects.rs
+--- a/rust/crates/zg-engine/pattern/src/revision/objects.rs
++++ b/rust/crates/zg-engine/pattern/src/revision/objects.rs
+@@ -231,7 +231,9 @@
+     repo: &gix::Repository,
+     id: ObjectId,
+     query: &mut RevisionQuery<'_>,
++    validate_only: bool,
+ ) -> RevisionResult<Vec<File>> {
++    let ocr = !query.structured && std::env::var_os("OCR_ZG_REVISION").is_some();
+     let mut files = Vec::new();
+     let mut pending = Vec::new();
+     if query.roots.is_empty() {
+@@ -267,6 +269,12 @@
+                 continue;
+             };
+             let dir = entry.mode().is_tree();
++            if ocr && !dir && !entry.mode().is_blob() {
++                return Err(RevisionError::InvalidArgument(format!(
++                    "OCR rejects symlinks and submodules: {}",
++                    path.display()
++                )));
++            }
+             for &i in indices {
+                 query.found[i] = dir || !super::directory_only(&query.selection.paths[i]);
+             }
+@@ -288,6 +296,17 @@
+                 break;
+             }
+         }
++    }
++
++    // Check all explicit operands before a quiet hit or head can end the search.
++    if ocr && let Some(i) = query.found.iter().position(|&found| !found) {
++        return Err(RevisionError::InvalidArgument(format!(
++            "No such file or directory in the comparison base: {}. Use -g for globs.",
++            query.selection.paths[i].display()
++        )));
++    }
++    if validate_only {
++        return Ok(Vec::new());
+     }
+
+     // A missing argument such as "file/" must not hide "file" under ".".
+@@ -360,14 +379,17 @@
+         query.check_cancelled()?;
+         let RevisionTree { repo, commit, tree } = resolve(root, revision)?;
+         // Validate paths and resolve the revision even when no match is possible.
+-        // Leave the paths unchecked for diagnostics when skipping tree traversal.
+-        if !plan.is_listing() && !plan.matches_possible() {
++        let skip = !plan.is_listing() && !plan.matches_possible();
++        if skip && (query.structured || std::env::var_os("OCR_ZG_REVISION").is_none()) {
+             return Ok(None);
+         }
+         let mut files = match tree {
+-            Some(id) => select(&repo, id, &mut query)?,
++            Some(id) => select(&repo, id, &mut query, skip)?,
+             None => Vec::new(),
+         };
++        if skip {
++            return Ok(None);
++        }
+         // Git compares path bytes, not platform path components.
+         files.sort_unstable_by(|a, b| a.0.as_os_str().cmp(b.0.as_os_str()));
+         Ok(Some(Self {
+diff --git a/rust/crates/zg-app/src/render/definitions.rs b/rust/crates/zg-app/src/render/definitions.rs
+--- a/rust/crates/zg-app/src/render/definitions.rs
++++ b/rust/crates/zg-app/src/render/definitions.rs
+@@ -21,7 +21,8 @@
+     if let Some(commit) = &result.commit {
+         writeln!(writer, "[commit {}]", clean(commit))?;
+     }
+-    if result.matches.is_empty() {
++    let ocr = std::env::var_os("OCR_ZG_SOURCE_ONLY").is_some();
++    if result.matches.is_empty() && !(ocr && result.scan_incomplete) {
+         writeln!(writer, "No matches.")?;
+     }
+     let mut mark_snapshot = result.indexed;
+@@ -74,7 +75,9 @@
+         writeln!(
+             writer,
+             "{}",
+-            theme.warning(if result.commit.is_some() {
++            theme.warning(if ocr {
++                "... source scan incomplete. Narrow globs or use zvec_grep_rg to verify."
++            } else if result.commit.is_some() {
+                 "... source scan incomplete; narrow the globs"
+             } else {
+                 "... source scan incomplete; narrow the globs or use an index"

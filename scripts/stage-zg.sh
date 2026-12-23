@@ -8,13 +8,13 @@ source_dir=${1-}
 goos=${2:?Missing GOOS}
 goarch=${3:?Missing GOARCH}
 archive_output=${4-}
-source_ref=codex/ocr-converged-eval
-revision=91f111949a3e8243a7fcaaea366678a4e2642cbd
+source_ref=codex/find-definition-rev
+revision=e9e74fb3c5dc19b3384a3a43cf8c07d046457f26
 rg_revision=d4036f6bc1a8eb72c86f138aca0d0e781b03b8be
 archive=zg-linux-amd64.tar.gz
 checksum_lock=scripts/zg-linux-amd64.sha256
 glibc_baseline=2.28
-archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-cli-v4/$archive"
+archive_url="https://github.com/zhanglei1949/zvec-grep/releases/download/ocr-zg-$revision-cli-v6/$archive"
 
 cd "$(dirname "$0")/.."
 case "$goos/$goarch" in
@@ -82,7 +82,7 @@ stage_from_source() {
     git -C "$patched_source" apply --whitespace=error "$PWD/scripts/zg-source-only.patch"
     (
         cd "$patched_source/rust"
-        CARGO_TARGET_DIR="$target" cargo build --locked --package zg --profile "$profile"
+        CARGO_TARGET_DIR="$target" cargo build --locked --package zg-cli --bin zg --profile "$profile"
     )
     local build="$target/$output"
     cp "$build/zg" "$staging/zg"
